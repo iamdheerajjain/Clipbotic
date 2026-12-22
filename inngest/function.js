@@ -38,8 +38,7 @@ function extractAudioURL(audioResponse) {
 }
 
 export const helloWorld = inngest.createFunction(
-  { id: "hello-world" },
-  { event: "test/hello.world" },
+  { id: "hello-world", triggers: { event: "test/hello.world" } },
   async ({ event, step }) => {
     await step.sleep("wait-a-moment", "1s");
     return { message: `Hello ${event.data.email}!` };
@@ -51,8 +50,8 @@ export const GenerateVideoData = inngest.createFunction(
     id: "generate-video-data",
     name: "Generate Video Data",
     retries: 3,
+    triggers: { event: "generate-video-data" },
   },
-  { event: "generate-video-data" },
   async ({ event, step }) => {
     try {
       console.log("=== GenerateVideoData START ===");

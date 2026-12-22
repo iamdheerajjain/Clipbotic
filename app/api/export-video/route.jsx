@@ -1,226 +1,180 @@
-// Force server-side only
+// Bundles and renders with headless Chrome: server runtime only
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
-import { bundle } from "@remotion/bundler";
-import { getCompositions, renderMedia } from "@remotion/renderer";
 import path from "path";
 import fs from "fs";
 import { promisify } from "util";
 
-const writeFile = promisify(fs.writeFile);
+import { bundle } from "@remotion/bundler";
+import { getCompositions, renderMedia } from "@remotion/renderer";
+
+import { estimateVideoDuration } from "@/lib/video-meta";
+import { supabaseService } from "@/lib/supabase-service";
+import { BODY_LIMITS, withApi } from "@/lib/security";
+import { requireOwnership } from "@/lib/auth-guard";
+import { can } from "@/lib/rbac";
+import { randomToken } from "@/lib/crypto";
+import { validators } from "@/lib/validation";
+import {
+  NotFoundError,
+  ServiceUnavailableError,
+  ValidationError,
+} from "@/lib/error-handler";
+
 const unlink = promisify(fs.unlink);
 
-export async function POST(req) {
-  try {
-    const { videoData } = await req.json();
-    console.log("Video Data Received:", videoData);
+const FPS = 30;
+/** A render is minutes of CPU: never let a crafted row ask for more than this. */
+const MAX_RENDER_SECONDS = Number(process.env.EXPORT_MAX_SECONDS || 180);
+/** Bundling + rendering is the most expensive thing the app does, so it is serialised. */
+const MAX_CONCURRENT = Math.max(
+  1,
+  Number(process.env.EXPORT_MAX_CONCURRENT || 1),
+);
 
-    if (!videoData) {
-      return new Response(JSON.stringify({ error: "Video data is required" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json" },
-      });
+let inFlight = 0;
+
+const EXPORTS_DIR = path.join(process.cwd(), "public", "exports");
+
+export const POST = withApi(
+  {
+    auth: "required",
+    permission: "video:export",
+    // Only an id is accepted; the frames themselves come from the database
+    body: BODY_LIMITS.tiny,
+    methods: ["POST"],
+  },
+  async (req, { body, session }) => {
+    let videoId;
+    try {
+      videoId = validators.uid(
+        body?.videoData?.id ?? body?.videoData?._id,
+        "videoId",
+      );
+    } catch {
+      throw new ValidationError("A valid video id is required", "videoId");
     }
 
-    // Validate that we have the necessary data
-    if (!videoData.audioURL && !videoData.captionJson) {
-      return new Response(
-        JSON.stringify({ error: "No audio or captions available for video" }),
-        {
-          status: 400,
-          headers: { "Content-Type": "application/json" },
-        }
+    // The client's copy of the video is never trusted: rendering someone else's
+    // row would leak their media into somebody else's download
+    const row = await supabaseService.getVideoById(videoId);
+    if (!row) throw new NotFoundError("Video not found");
+    if (!can(session.role, "video:read:any")) {
+      requireOwnership(session, row, "Video not found");
+    }
+
+    if (!row.audio_url && !row.caption_json) {
+      throw new ValidationError(
+        "There is no audio or caption track to render yet",
+        "videoData",
+      );
+    }
+    if (!row.images || (Array.isArray(row.images) && row.images.length === 0)) {
+      throw new ValidationError(
+        "No frames have been rendered for this video yet",
+        "images",
       );
     }
 
-    if (
-      !videoData.images ||
-      (Array.isArray(videoData.images) && videoData.images.length === 0)
-    ) {
-      return new Response(
-        JSON.stringify({ error: "No images available for video" }),
-        {
-          status: 400,
-          headers: { "Content-Type": "application/json" },
-        }
+    const seconds = estimateVideoDuration(row);
+    if (seconds > MAX_RENDER_SECONDS) {
+      throw new ValidationError(
+        `This video is longer than the ${MAX_RENDER_SECONDS}s export limit`,
+        "duration",
       );
     }
 
-    console.log("Starting video rendering process...");
-    console.log("Video data validation passed:", {
-      hasAudio: !!videoData.audioURL,
-      hasImages: !!videoData.images,
-      imageCount: Array.isArray(videoData.images)
-        ? videoData.images.length
-        : "unknown",
-      hasCaptions: !!videoData.captionJson,
-      videoStyle: videoData.videoStyle,
-      script: videoData.script?.substring(0, 100) + "...",
-    });
-
-    // Bundle the Remotion composition
-    console.log("Bundling Remotion composition...");
-    const bundled = await bundle(path.join(process.cwd(), "remotion/index.js"));
-    console.log("Bundle created successfully");
-
-    // Get the composition
-    console.log("Getting compositions...");
-    const compositions = await getCompositions(bundled);
-    const composition = compositions.find(
-      (comp) => comp.id === "MyComposition"
-    );
-
-    if (!composition) {
-      throw new Error("Composition 'MyComposition' not found");
-    }
-
-    console.log("Composition found:", composition.id);
-
-    // Calculate duration based on script length, audio, or captions
-    let durationInFrames = 30 * 10; // Default 10 seconds at 30fps
-
-    // Method 1: Calculate based on script length (average 150 words per minute)
-    if (videoData.script) {
-      const wordCount = videoData.script.split(/\s+/).length;
-      const estimatedDurationSeconds = Math.max(10, wordCount / 2.5); // 2.5 words per second
-      durationInFrames = Math.ceil(estimatedDurationSeconds * 30);
-      console.log(
-        `Script-based duration: ${wordCount} words = ${estimatedDurationSeconds}s = ${durationInFrames} frames`
+    if (inFlight >= MAX_CONCURRENT) {
+      // Cheaper than starting a second Chrome and thrashing both renders
+      throw new ServiceUnavailableError(
+        "An export is already running, try again in a moment",
       );
     }
 
-    // Method 2: Use caption timing if available
-    if (videoData.captionJson) {
-      try {
-        const captions =
-          typeof videoData.captionJson === "string"
-            ? JSON.parse(videoData.captionJson)
-            : videoData.captionJson;
+    inFlight += 1;
+    const outputFilename = `video-${Date.now()}-${randomToken(8)}.mp4`;
+    const outputPath = path.join(EXPORTS_DIR, outputFilename);
 
-        if (Array.isArray(captions) && captions.length > 0) {
-          const lastCaption = captions[captions.length - 1];
-          const captionDuration = Math.ceil((lastCaption.end || 0) * 30);
-          if (captionDuration > durationInFrames) {
-            durationInFrames = captionDuration;
-            console.log(`Caption-based duration: ${captionDuration} frames`);
-          }
-        }
-      } catch (error) {
-        console.warn(
-          "Failed to parse captions for duration calculation:",
-          error
+    try {
+      // Rendered files are transient, so the directory is not in git; Remotion
+      // writes the file but does not create the parent path
+      fs.mkdirSync(EXPORTS_DIR, { recursive: true });
+
+      const bundled = await bundle(
+        path.join(process.cwd(), "remotion/index.js"),
+      );
+      const compositions = await getCompositions(bundled);
+      const composition = compositions.find(
+        (comp) => comp.id === "MyComposition",
+      );
+
+      if (!composition) {
+        throw new ServiceUnavailableError(
+          "The render composition is unavailable",
         );
       }
-    }
 
-    // Method 3: Use image count as fallback
-    if (videoData.images && Array.isArray(videoData.images)) {
-      const imageBasedDuration = videoData.images.length * 3 * 30; // 3 seconds per image
-      if (imageBasedDuration > durationInFrames) {
-        durationInFrames = imageBasedDuration;
-        console.log(`Image-based duration: ${imageBasedDuration} frames`);
-      }
-    }
+      console.log("Render started", {
+        userId: session.userId,
+        id: row.id,
+        frames: seconds * FPS,
+      });
 
-    console.log(
-      `Final duration: ${durationInFrames} frames (${durationInFrames / 30}s)`
-    );
-
-    console.log("Calculated duration:", durationInFrames, "frames");
-
-    // Create output filename
-    const outputFilename = `video-${Date.now()}.mp4`;
-    const outputPath = path.join(
-      process.cwd(),
-      "public",
-      "exports",
-      outputFilename
-    );
-
-    // Ensure exports directory exists
-    const exportsDir = path.join(process.cwd(), "public", "exports");
-    if (!fs.existsSync(exportsDir)) {
-      fs.mkdirSync(exportsDir, { recursive: true });
-    }
-
-    console.log("Output path:", outputPath);
-    console.log("Rendering video with data:", {
-      imageCount: videoData.images?.length || 0,
-      hasAudio: !!videoData.audioURL,
-      hasCaptions: !!videoData.captionJson,
-      duration: durationInFrames / 30,
-    });
-    console.log("Rendering video...");
-
-    // Render the video
-    await renderMedia({
-      composition,
-      serveUrl: bundled,
-      codec: "h264",
-      outputLocation: outputPath,
-      inputProps: {
-        videoData: {
-          ...videoData,
-          durationInFrames,
+      let lastPercent = -1;
+      await renderMedia({
+        composition,
+        serveUrl: bundled,
+        codec: "h264",
+        outputLocation: outputPath,
+        inputProps: {
+          videoData: {
+            ...row,
+            // The composition accepts the creation-flow names as well
+            audioURL: row.audio_url,
+            captionJson: row.caption_json,
+            videoStyle: row.video_style || row.videoStyle,
+            durationInFrames: seconds * FPS,
+          },
         },
-      },
-      onProgress: (progress) => {
-        console.log(`Rendering progress: ${Math.round(progress * 100)}%`);
-      },
-    });
+        onProgress: (progress) => {
+          const percent = Math.round(progress * 100);
+          if (percent !== lastPercent) {
+            lastPercent = percent;
+            console.log(`Rendering ${percent}%`);
+          }
+        },
+      });
 
-    console.log("Video rendered successfully");
+      if (!fs.existsSync(outputPath)) {
+        throw new ServiceUnavailableError("The render produced no file");
+      }
 
-    // Check if file was created
-    if (!fs.existsSync(outputPath)) {
-      throw new Error("Video file was not created");
-    }
+      const stats = fs.statSync(outputPath);
+      if (stats.size === 0) {
+        throw new ServiceUnavailableError("The render produced an empty file");
+      }
 
-    // Get file stats
-    const stats = fs.statSync(outputPath);
-    console.log("Video file size:", stats.size, "bytes");
+      const videoBuffer = fs.readFileSync(outputPath);
 
-    if (stats.size === 0) {
-      throw new Error("Video file is empty");
-    }
+      console.log("Render finished", { id: row.id, bytes: videoBuffer.length });
 
-    // Read the generated file
-    const videoBuffer = fs.readFileSync(outputPath);
-
-    // Clean up the temporary file
-    await unlink(outputPath);
-
-    console.log(
-      "Video file prepared for download, size:",
-      videoBuffer.length,
-      "bytes"
-    );
-
-    // Return the video as a downloadable file
-    return new Response(videoBuffer, {
-      status: 200,
-      headers: {
-        "Content-Type": "video/mp4",
-        "Content-Disposition": `attachment; filename="${outputFilename}"`,
-        "Content-Length": videoBuffer.length.toString(),
-      },
-    });
-  } catch (error) {
-    console.error("Error processing video export request:", error);
-
-    // Return a more detailed error response
-    return new Response(
-      JSON.stringify({
-        error: "Failed to process video export request",
-        details: error.message,
-        stack: process.env.NODE_ENV === "development" ? error.stack : undefined,
-      }),
-      {
-        status: 500,
+      return new Response(videoBuffer, {
+        status: 200,
         headers: {
-          "Content-Type": "application/json",
+          "Content-Type": "video/mp4",
+          // The filename is generated here, so it cannot carry quotes or paths
+          "Content-Disposition": `attachment; filename="${outputFilename}"`,
+          "Content-Length": String(videoBuffer.length),
+          "Cache-Control": "private, no-store",
         },
+      });
+    } finally {
+      inFlight -= 1;
+      // A failed render must not leave an mp4 nobody will ever serve again
+      if (fs.existsSync(outputPath)) {
+        await unlink(outputPath).catch(() => {});
       }
-    );
-  }
-}
+    }
+  },
+);

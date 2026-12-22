@@ -1,59 +1,63 @@
 "use client";
 import React from "react";
-import { Card, CardContent } from "@/components/ui/card";
+import { useReveal } from "@/hooks/use-reveal";
 
 const steps = [
   {
     step: "01",
-    title: "Describe your topic",
-    desc: "Tell the AI what to create. Choose style and preferred voice.",
+    title: "Write the topic",
+    desc: "One line is enough. Clipbotic returns two drafts of about thirty seconds and you keep one.",
   },
   {
     step: "02",
-    title: "Generate assets",
-    desc: "We craft script, voiceover, visuals, and captions automatically.",
+    title: "Choose the look",
+    desc: "A voice, a visual style and a caption style. Scenes, images and subtitles follow from those three.",
   },
   {
     step: "03",
-    title: "Render & export",
-    desc: "Preview in the browser and download the final MP4 in one click.",
+    title: "Scrub, then export",
+    desc: "Play the composition in the browser at up to 2x, and download the rendered MP4 when it reads right.",
   },
 ];
 
 export default function HowItWorks() {
+  const sectionRef = useReveal({ stagger: 90, max: 3 });
+
   return (
-    <section className="py-14 md:py-20">
-      <div className="mx-auto max-w-5xl px-4">
-        <div className="mb-8 md:mb-12 text-center">
-          <h2 className="text-3xl md:text-4xl font-semibold tracking-tight bg-clip-text text-transparent bg-[linear-gradient(135deg,var(--brand-from),var(--brand-to))]">
+    <section
+      id="how-it-works"
+      ref={sectionRef}
+      className="scroll-mt-20 border-t border-border py-20 md:py-28"
+    >
+      <div className="mx-auto w-full max-w-[1440px] px-6 lg:px-10">
+        <div data-reveal>
+          <h2 className="text-[28px] leading-[1.15] font-medium tracking-[-0.018em] text-foreground">
             How it works
           </h2>
-          <p className="mt-3 text-sm md:text-base text-muted-foreground">
-            From idea to polished short in minutes
+          <p className="mt-3 max-w-[34rem] text-sm leading-6 text-text-secondary">
+            Three screens in the dashboard: the topic, the studio, the render.
           </p>
         </div>
 
-        <div className="grid gap-4 md:gap-5">
-          {steps.map((s, i) => (
-            <Card key={i} className="overflow-hidden">
-              <CardContent className="p-4 md:p-5">
-                <div className="flex items-start gap-5">
-                  <div className="shrink-0 text-[--brand-from] text-xl md:text-2xl font-semibold">
-                    {s.step}
-                  </div>
-                  <div className="space-y-1">
-                    <h3 className="text-base md:text-lg font-medium">
-                      {s.title}
-                    </h3>
-                    <p className="text-sm text-muted-foreground leading-relaxed">
-                      {s.desc}
-                    </p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+        <ol className="mt-12 grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-3">
+          {steps.map((s) => (
+            <li
+              key={s.step}
+              data-reveal
+              className="group bg-card p-6 transition-colors duration-200 hover:bg-surface-raised"
+            >
+              <span className="font-mono text-xs tabular text-text-muted transition-colors duration-200 group-hover:text-primary">
+                {s.step}
+              </span>
+              <h3 className="mt-4 text-sm font-medium text-foreground">
+                {s.title}
+              </h3>
+              <p className="mt-2 text-sm leading-6 text-text-secondary">
+                {s.desc}
+              </p>
+            </li>
           ))}
-        </div>
+        </ol>
       </div>
     </section>
   );

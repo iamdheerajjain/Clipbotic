@@ -1,65 +1,59 @@
 /** @type {import('next').NextConfig} */
 
+import {
+  IMMUTABLE,
+  NO_STORE,
+  SECURITY_HEADERS,
+} from "./lib/security-headers.mjs";
+
+const isAnalyze = process.env.ANALYZE === "true";
+
+/**
+ * Only our own derived assets are pinned here. /_next/static/* is already
+ * fingerprinted and cached by the framework — overriding it trips Next's own
+ * cache warnings. public/opt/* is written by scripts/optimize-images.mjs and
+ * only changes when the script is re-run with new sources, so it can live in
+ * the browser for a year. Everything else, including the HTML document, keeps
+ * the framework's own revalidating headers.
+ *
+ * The header list itself lives in lib/security-headers.mjs so the proxy and this
+ * file can never drift apart.
+ */
+const DAY = "public, max-age=86400, stale-while-revalidate=604800";
+
 const nextConfig = {
   images: {
-    domains: ["lh3.googleusercontent.com"],
-    formats: ["image/webp", "image/avif"],
+    remotePatterns: [
+      { protocol: "https", hostname: "lh3.googleusercontent.com" },
+      { protocol: "https", hostname: "**.supabase.co" },
+    ],
+    formats: ["image/avif", "image/webp"],
     minimumCacheTTL: 60 * 60 * 24 * 7, // 7 days
+    // The UI only ever asks for these widths, so the optimizer does not build
+    // and cache variants nothing requests.
+    deviceSizes: [640, 828, 1080, 1200, 1920],
+    imageSizes: [16, 32, 64, 96, 160, 320, 480, 640],
   },
 
-  // Performance optimizations
   compress: true,
   poweredByHeader: false,
-
-  // Better caching
   generateEtags: true,
 
-  // Security headers
   async headers() {
     return [
+      { source: "/(.*)", headers: SECURITY_HEADERS },
       {
-        source: "/(.*)",
-        headers: [
-          {
-            key: "X-Frame-Options",
-            value: "DENY",
-          },
-          {
-            key: "X-Content-Type-Options",
-            value: "nosniff",
-          },
-          {
-            key: "Referrer-Policy",
-            value: "origin-when-cross-origin",
-          },
-          {
-            key: "X-XSS-Protection",
-            value: "1; mode=block",
-          },
-          {
-            key: "Strict-Transport-Security",
-            value: "max-age=31536000; includeSubDomains",
-          },
-          {
-            key: "Permissions-Policy",
-            value: "camera=(), microphone=(), geolocation=()",
-          },
-          // Performance headers
-          {
-            key: "Cache-Control",
-            value: "public, max-age=31536000, immutable",
-          },
-        ],
+        source: "/opt/(.*)",
+        headers: [{ key: "Cache-Control", value: IMMUTABLE }],
       },
-      // API routes caching
       {
+        source: "/favicon.ico",
+        headers: [{ key: "Cache-Control", value: DAY }],
+      },
+      {
+        // API responses carry session and per-user data: never cacheable
         source: "/api/(.*)",
-        headers: [
-          {
-            key: "Cache-Control",
-            value: "public, max-age=300, s-maxage=300",
-          },
-        ],
+        headers: [{ key: "Cache-Control", value: NO_STORE }],
       },
     ];
   },
@@ -102,28 +96,51 @@ const nextConfig = {
 
     // Performance optimizations for production
     if (!dev) {
-      // Enable tree shaking
-      config.optimization = {
-        ...config.optimization,
-        usedExports: true,
-        sideEffects: false,
-        splitChunks: {
-          chunks: "all",
-          cacheGroups: {
-            vendor: {
-              test: /[\\/]node_modules[\\/]/,
-              name: "vendors",
-              chunks: "all",
-            },
-            common: {
-              name: "common",
-              minChunks: 2,
-              chunks: "all",
-              enforce: true,
-            },
+      // Only *add* library groups to Next's own splitChunks. Replacing the whole
+      // optimization object forces every dependency into one catch-all vendor
+      // chunk that the landing page then has to download.
+      config.optimization = config.optimization || {};
+      const splitChunks = config.optimization?.splitChunks || {};
+      config.optimization.splitChunks = {
+        ...splitChunks,
+        cacheGroups: {
+          ...splitChunks.cacheGroups,
+          firebase: {
+            test: /[\\/]node_modules[\\/]@?firebase[\\/]/,
+            name: "vendor-firebase",
+            chunks: "all",
+            priority: 30,
+          },
+          remotion: {
+            test: /[\\/]node_modules[\\/]@?remotion[\\/]/,
+            name: "vendor-remotion",
+            chunks: "all",
+            priority: 30,
+          },
+          supabase: {
+            test: /[\\/]node_modules[\\/]@supabase[\\/]/,
+            name: "vendor-supabase",
+            chunks: "all",
+            priority: 30,
+          },
+          icons: {
+            test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+            name: "vendor-icons",
+            chunks: "all",
+            priority: 25,
           },
         },
       };
+    }
+
+    if (isAnalyze) {
+      const { BundleAnalyzerPlugin } = require("webpack-bundle-analyzer");
+      config.plugins.push(
+        new BundleAnalyzerPlugin({
+          analyzerMode: "static",
+          openAnalyzer: false,
+        }),
+      );
     }
 
     // Handle Remotion bundler
@@ -140,32 +157,19 @@ const nextConfig = {
 
   serverExternalPackages: ["@remotion/bundler", "@remotion/renderer"],
 
-  // Environment variables validation
   env: {
     CUSTOM_KEY: process.env.CUSTOM_KEY,
   },
 
-  // Experimental features for better performance
   experimental: {
     optimizeCss: true,
-    optimizePackageImports: ["lucide-react", "@radix-ui/react-icons"],
+    optimizePackageImports: [
+      "lucide-react",
+      "@radix-ui/react-icons",
+      "firebase",
+      "@supabase/supabase-js",
+    ],
   },
-
-  // Bundle analyzer (only in development)
-  ...(process.env.ANALYZE === "true" && {
-    webpack: (config) => {
-      const { BundleAnalyzerPlugin } = require("webpack-bundle-analyzer");
-      config.plugins.push(
-        new BundleAnalyzerPlugin({
-          analyzerMode: "static",
-          openAnalyzer: false,
-        })
-      );
-      return config;
-    },
-  }),
 };
 
 export default nextConfig;
-
-// Trigger rebuild timestamp: 2025-12-25

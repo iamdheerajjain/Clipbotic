@@ -3,6 +3,9 @@ import { useEffect, useRef, useState, useCallback } from "react";
 export const useVideoPerformance = (videoData) => {
   const [isOptimized, setIsOptimized] = useState(false);
   const [preloadProgress, setPreloadProgress] = useState(0);
+  // The decoded element is something the interface renders against — how long
+  // the clip is — so it is state, not a ref
+  const [audio, setAudio] = useState(null);
   const audioRef = useRef(null);
   const imageRefs = useRef(new Map());
   const cleanupRef = useRef([]);
@@ -95,6 +98,7 @@ export const useVideoPerformance = (videoData) => {
       try {
         setIsOptimized(false);
         setPreloadProgress(0);
+        setAudio(null);
 
         // Parse images if needed
         let images = [];
@@ -112,14 +116,15 @@ export const useVideoPerformance = (videoData) => {
         }
 
         // Preload audio and images in parallel
-        const [audio] = await Promise.allSettled([
+        const [audioResult] = await Promise.allSettled([
           preloadAudio(videoData.audioURL),
           preloadImages(images),
         ]);
 
         if (!isCancelled) {
-          if (audio.status === "fulfilled") {
-            audioRef.current = audio.value;
+          if (audioResult.status === "fulfilled" && audioResult.value) {
+            audioRef.current = audioResult.value;
+            setAudio(audioResult.value);
           }
           setIsOptimized(true);
         }
@@ -131,6 +136,10 @@ export const useVideoPerformance = (videoData) => {
       }
     };
 
+    // Held from the moment this run starts, so the teardown clears the images
+    // this run loaded rather than whatever the ref points at later
+    const loadedImages = imageRefs.current;
+
     optimizeVideo();
 
     return () => {
@@ -138,7 +147,7 @@ export const useVideoPerformance = (videoData) => {
       // Cleanup
       cleanupRef.current.forEach((cleanup) => cleanup());
       cleanupRef.current = [];
-      imageRefs.current.clear();
+      loadedImages.clear();
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.src = "";
@@ -149,11 +158,13 @@ export const useVideoPerformance = (videoData) => {
 
   // Memory management
   useEffect(() => {
+    const loadedImages = imageRefs.current;
+
     return () => {
       // Cleanup on unmount
       cleanupRef.current.forEach((cleanup) => cleanup());
       cleanupRef.current = [];
-      imageRefs.current.clear();
+      loadedImages.clear();
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.src = "";
@@ -165,7 +176,6 @@ export const useVideoPerformance = (videoData) => {
   return {
     isOptimized,
     preloadProgress,
-    audioRef: audioRef.current,
-    imageRefs: imageRefs.current,
+    audio,
   };
 };

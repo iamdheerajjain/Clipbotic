@@ -1,41 +1,24 @@
 import React from "react";
 import LoadingSpinner from "./LoadingSpinner";
+import Wordmark from "@/components/Wordmark";
 
-const AuthLoading = ({ message = "Signing you in..." }) => {
+/**
+ * The gate before the app. Its pieces arrive in reading order with a small
+ * overlap so the screen reads as building itself, not as blinking on.
+ */
+const AuthLoading = ({ message = "Signing you in" }) => {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background">
-      <div className="text-center space-y-6 relative z-10">
-        <div className="relative flex justify-center">
-          {/* Background glow effect */}
-          <div className="absolute inset-0 blur-3xl bg-gradient-to-r from-purple-500/20 via-blue-500/20 to-purple-500/20 rounded-full w-32 h-32" />
-
-          {/* Main loading spinner */}
-          <div className="relative flex items-center justify-center w-32 h-32">
-            <LoadingSpinner size="xl" className="text-purple-500" />
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <h2 className="text-xl font-semibold text-foreground">
-            Welcome to Clipbotic
-          </h2>
-          <p className="text-muted-foreground animate-pulse">{message}</p>
-        </div>
-
-        {/* Progress dots */}
-        <div className="flex justify-center space-x-1">
-          <div
-            className="w-2 h-2 bg-purple-500 rounded-full animate-bounce"
-            style={{ animationDelay: "0ms" }}
-          />
-          <div
-            className="w-2 h-2 bg-blue-500 rounded-full animate-bounce"
-            style={{ animationDelay: "150ms" }}
-          />
-          <div
-            className="w-2 h-2 bg-purple-500 rounded-full animate-bounce"
-            style={{ animationDelay: "300ms" }}
-          />
+    <div className="fade-in flex min-h-screen items-center justify-center bg-background">
+      <div className="flex w-64 flex-col gap-6">
+        <span className="motion-enter block" style={{ animationDelay: "40ms" }}>
+          <Wordmark size="sm" />
+        </span>
+        <div
+          className="motion-enter flex items-center gap-3"
+          style={{ animationDelay: "120ms" }}
+        >
+          <LoadingSpinner size="md" className="text-primary" />
+          <p className="text-sm text-text-secondary">{message}</p>
         </div>
       </div>
     </div>

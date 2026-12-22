@@ -1,25 +1,19 @@
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import Image from "next/image";
-import { Download, Loader2 } from "lucide-react";
+import { Check, Download, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { haptic } from "@/lib/fluid-motion";
+import { VIDEO_STYLES } from "@/lib/creation-options";
 
-export const options = [
-  { name: "Realistic", image: "/realistic.png" },
-  { name: "Cinematic", image: "/cinematic.png" },
-  { name: "Anime", image: "/anime.png" },
-  { name: "Watercolor", image: "/watercolor.png" },
-  { name: "Cyberpunk", image: "/cyberpunk.jpg" },
-  { name: "GTA", image: "/gta.png" },
-];
-
-function VideoStyle({ onHandleInputChange, videoData, onDownload }) {
-  const [selectedStyle, setSelectedStyle] = useState("");
+function VideoStyle({
+  value = "",
+  onHandleInputChange,
+  videoData,
+  onDownload,
+}) {
   const [isDownloading, setIsDownloading] = useState(false);
-
-  const handleStyleSelect = (styleName) => {
-    setSelectedStyle(styleName);
-    onHandleInputChange("videoStyle", styleName);
-  };
 
   const handleDownload = async () => {
     if (!videoData) {
@@ -40,97 +34,86 @@ function VideoStyle({ onHandleInputChange, videoData, onDownload }) {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header Section */}
-      <div className="flex items-center justify-between">
-        <div className="space-y-1">
-          <h3 className="text-lg font-semibold text-white">Video Styles</h3>
-          <p className="text-gray-400 text-sm">
-            Choose the visual style that matches your content
-          </p>
+    <div className="space-y-4">
+      {videoData ? (
+        <div className="flex justify-end">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleDownload}
+            disabled={isDownloading || videoData.status !== "ready"}
+          >
+            {isDownloading ? (
+              <Loader2 className="size-4 animate-spin" strokeWidth={1.5} />
+            ) : (
+              <Download className="size-4" strokeWidth={1.5} />
+            )}
+            {isDownloading ? "Downloading" : "Download MP4"}
+          </Button>
         </div>
-
-        {videoData && (
-          <div className="flex flex-col gap-2">
-            <button
-              onClick={handleDownload}
-              disabled={isDownloading || videoData.status !== "ready"}
-              className="flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 disabled:from-gray-600 disabled:to-gray-700 text-white rounded-lg transition-all duration-300 font-medium shadow-lg hover:shadow-xl transform hover:-translate-y-1"
-            >
-              {isDownloading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Download className="w-4 h-4" />
-              )}
-              {isDownloading ? "Rendering..." : "Download MP4"}
-            </button>
-          </div>
-        )}
-      </div>
+      ) : null}
 
       {/* Video Style Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-        {options.map((option, index) => (
-          <div
-            key={index}
-            className={`cursor-pointer transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-blue-500 hover:-translate-y-2 hover:shadow-xl hover:bg-gray-800 ${
-              selectedStyle === option.name
-                ? "ring-4 ring-blue-500 ring-offset-4 ring-offset-black shadow-2xl scale-105"
-                : ""
-            }`}
-            onClick={() => handleStyleSelect(option.name)}
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ")
-                handleStyleSelect(option.name);
-            }}
-          >
-            <div
-              className={`relative w-full h-48 overflow-hidden rounded-xl border-2 transition-all duration-300 ${
-                selectedStyle === option.name
-                  ? "border-blue-500 shadow-xl"
-                  : "border-gray-700 hover:border-blue-500"
-              }`}
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+        {VIDEO_STYLES.map((option) => {
+          const isSelected = value === option.name;
+          return (
+            <button
+              key={option.name}
+              type="button"
+              onClick={() => {
+                haptic(6);
+                onHandleInputChange("videoStyle", option.name);
+              }}
+              aria-pressed={isSelected}
+              className="press-wide group block text-left"
             >
-              <Image
-                src={option.image}
-                alt={option.name}
-                fill
-                sizes="(max-width: 768px) 50vw, 33vw"
-                className="object-cover transition-transform duration-500 hover:scale-110"
-                priority={option.name === "Realistic"}
-              />
+              <div
+                className={cn(
+                  "relative aspect-[3/4] w-full overflow-hidden rounded-lg border transition-colors duration-200 ease-out-quart",
+                  isSelected
+                    ? "border-primary"
+                    : "border-border group-hover:border-border-strong",
+                )}
+              >
+                <Image
+                  src={option.image}
+                  alt={option.name}
+                  fill
+                  sizes="(max-width: 768px) 50vw, 33vw"
+                  className={cn(
+                    "object-cover transition-[opacity,transform] duration-[280ms] ease-fluid group-hover:scale-[1.02]",
+                    isSelected
+                      ? "opacity-100"
+                      : "opacity-90 group-hover:opacity-100",
+                  )}
+                  priority={option.name === "Realistic"}
+                />
 
-              {/* Selection Overlay */}
-              {selectedStyle === option.name && (
-                <div className="absolute inset-0 bg-gradient-to-t from-blue-600/80 via-transparent to-transparent flex items-end">
-                  <div className="p-3 w-full">
-                    <div className="bg-gray-900/90 rounded-lg p-2 text-center">
-                      <span className="text-blue-300 font-semibold text-sm">
-                        ✓ Selected
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+                {isSelected ? (
+                  <span className="pop-in absolute left-2 top-2 inline-flex h-6 items-center gap-1.5 rounded-sm bg-background/90 px-2 text-xs text-foreground">
+                    <Check className="size-3.5 text-primary" strokeWidth={2} />
+                    Kept
+                  </span>
+                ) : null}
+              </div>
 
-            <div className="mt-3 text-center">
               <p
-                className={`text-sm font-semibold transition-all duration-300 ${
-                  selectedStyle === option.name
-                    ? "text-blue-400"
-                    : "text-gray-200"
-                }`}
+                className={cn(
+                  "mt-2 text-sm transition-colors duration-200 ease-out-quart",
+                  isSelected ? "text-foreground" : "text-text-secondary",
+                )}
               >
                 {option.name}
               </p>
-            </div>
-          </div>
-        ))}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
 }
 
-export default VideoStyle;
+// The six style tiles only depend on the chosen style, not on what is being
+// typed into the title field.
+export default React.memo(VideoStyle);

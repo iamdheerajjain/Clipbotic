@@ -1,21 +1,24 @@
 import React from "react";
+import { cn } from "@/lib/utils";
 
-const LoadingSpinner = React.memo(({ size = "md", className = "" }) => {
-  const sizeClasses = {
-    sm: "h-4 w-4",
-    md: "h-6 w-6",
-    lg: "h-8 w-8",
-    xl: "h-12 w-12",
-  };
+const sizeClasses = {
+  sm: "size-4 border-2",
+  md: "size-6 border-2",
+  lg: "size-8 border-[3px]",
+  xl: "size-12 border-[3px]",
+};
 
-  const sizeClass = sizeClasses[size] || sizeClasses.md;
-
-  return (
-    <div
-      className={`animate-spin rounded-full border-b-2 border-current ${sizeClass} ${className}`}
-    />
-  );
-});
+const LoadingSpinner = React.memo(({ size = "md", className = "" }) => (
+  <span
+    role="status"
+    aria-label="Loading"
+    className={cn(
+      "inline-block shrink-0 animate-spin rounded-full border-current border-t-transparent",
+      sizeClasses[size] || sizeClasses.md,
+      className,
+    )}
+  />
+));
 
 LoadingSpinner.displayName = "LoadingSpinner";
 

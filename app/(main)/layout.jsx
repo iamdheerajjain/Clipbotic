@@ -5,47 +5,77 @@ import { useAuthContext } from "@/app/providers";
 import AuthLoading from "@/components/ui/auth-loading";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { ToastContainer, useToast } from "@/components/ui/toast";
+import LoadingSpinner from "@/components/ui/LoadingSpinner";
 
 function DashboardLayout({ children }) {
-  const { user, loading, signingIn } = useAuthContext();
+  const { user, loading, signingIn, signIn } = useAuthContext();
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const { toasts, removeToast } = useToast();
+  const [signInError, setSignInError] = useState(null);
+
+  const handleSignIn = async () => {
+    setSignInError(null);
+    try {
+      await signIn();
+    } catch (error) {
+      setSignInError(error.message || "Google sign-in did not start");
+    }
+  };
 
   if (loading || signingIn) {
-    return <AuthLoading message="Loading, please wait." />;
+    return <AuthLoading />;
   }
 
   if (!user) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center space-y-4">
-          <h1 className="text-2xl font-bold">Access Denied</h1>
-          <p className="text-muted-foreground">
-            You need to be signed in to access the dashboard.
+      <div className="flex min-h-screen items-center justify-center bg-background px-6">
+        <div className="materialize flex w-[320px] flex-col items-center gap-2 text-center">
+          <h1 className="text-[20px] leading-7 font-medium tracking-[-0.01em] text-foreground">
+            Sign in to open the dashboard
+          </h1>
+          <p className="text-sm leading-6 text-text-secondary">
+            Your videos live in the account you signed up with.
           </p>
-          <Link href="/">
-            <Button>Go Home</Button>
+          <Button
+            className="mt-4 w-full"
+            onClick={handleSignIn}
+            disabled={signingIn}
+          >
+            {signingIn ? (
+              <>
+                <LoadingSpinner size="sm" />
+                Signing in
+              </>
+            ) : (
+              "Sign in with Google"
+            )}
+          </Button>
+          <Link
+            href="/"
+            className="press mt-1 inline-flex h-8 items-center rounded-md text-sm text-text-secondary hover:text-foreground"
+          >
+            Back to home
           </Link>
+          {signInError ? (
+            <p role="alert" className="mt-1 text-sm leading-6 text-destructive">
+              {signInError}
+            </p>
+          ) : null}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="flex h-screen bg-background">
+    <div className="fade-in flex h-screen bg-background">
       <AppSidebar
         isOpen={sidebarOpen}
         onToggle={() => setSidebarOpen(!sidebarOpen)}
       />
-      <main
-        className={`flex-1 overflow-auto transition-all duration-150 ${
-          sidebarOpen ? "ml-0" : "ml-0"
-        }`}
-      >
-        <div className="w-full px-4 sm:px-6 lg:px-8 py-6">{children}</div>
+      <main className="flex-1 overflow-auto">
+        <div className="mx-auto w-full max-w-[1440px] px-6 py-6 lg:px-8">
+          {children}
+        </div>
       </main>
-      <ToastContainer toasts={toasts} removeToast={removeToast} />
     </div>
   );
 }

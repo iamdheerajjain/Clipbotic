@@ -2,11 +2,20 @@
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import React, { useState, useEffect } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2Icon, Sparkles, FileText } from "lucide-react";
-import axios from "axios";
+import { Check, Loader2 } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
+import { haptic } from "@/lib/fluid-motion";
+import { cn } from "@/lib/utils";
+import { useDebouncedCallback } from "@/hooks/use-debounced-value";
+import { apiFetch, describeApiError } from "@/lib/api-client";
 
 const suggestions = [
   "History Story",
@@ -23,6 +32,8 @@ const suggestions = [
   "Motivational Story",
 ];
 
+const chip = "press h-9 rounded-md border px-3 text-sm font-normal";
+
 function Topic({ onHandleInputChange, currentTopic = "" }) {
   const [selectTopic, setSelectedTopic] = useState(currentTopic);
   const [selectedScriptIndex, setSelectedScriptIndex] = useState(null);
@@ -30,17 +41,25 @@ function Topic({ onHandleInputChange, currentTopic = "" }) {
   const [scripts, setScripts] = useState([]);
   const [loading, setLoading] = useState(false);
 
-  // Sync local state with parent's form data
-  useEffect(() => {
-    if (currentTopic && currentTopic !== selectTopic) {
-      setSelectedTopic(currentTopic);
-    }
-  }, [currentTopic, selectTopic]);
-
-  // Add toast hook
   const { addToast } = useToast();
 
+  // Only one script request is in flight at a time; starting a new one drops the
+  // previous response instead of letting it land out of order.
+  const controllerRef = useRef(null);
+  useEffect(() => () => controllerRef.current?.abort(), []);
+
+  // The parent holds the topic for the whole form; there is no reason to
+  // re-render the page on every keystroke in the textarea.
+  const [pushTopic] = useDebouncedCallback(
+    (value) => onHandleInputChange("topic", value),
+    250,
+  );
+
   const GenerateScript = async () => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+
     setLoading(true);
     setSelectedScriptIndex(null);
     setScripts([]); // Clear previous scripts
@@ -52,231 +71,190 @@ function Topic({ onHandleInputChange, currentTopic = "" }) {
         setLoading(false);
         return;
       }
-      const result = await axios.post("/api/generate-script", { topic });
-      setScripts(result.data?.scripts || []);
+      const result = await apiFetch("/api/generate-script", {
+        method: "POST",
+        body: { topic },
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      setScripts(result?.scripts || []);
     } catch (error) {
-      console.error("GenerateScript error:", error);
-      
-      const errorMessage = error.response?.data?.error || "Failed to generate script";
-      const status = error.response?.status;
-      
-      if (status === 429) {
-        addToast(
-          "Rate Limit Exceeded. Please wait a moment before trying again.", 
-          "error"
-        );
-      } else {
-        addToast(errorMessage, "error");
-      }
+      if (error?.name === "AbortError" || controller.signal.aborted) return;
+      console.error("GenerateScript error:", error?.code || error?.message);
+
+      addToast(
+        describeApiError(error, "The script failed to generate"),
+        "error",
+      );
     } finally {
-      setLoading(false);
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+        setLoading(false);
+      }
     }
   };
 
-  const handleSuggestionClick = (suggestion) => {
-    setSelectedTopic(suggestion);
-    setCustomTopic("");
-    onHandleInputChange("topic", suggestion);
-  };
+  const handleSuggestionClick = useCallback(
+    (suggestion) => {
+      haptic(6);
+      setSelectedTopic(suggestion);
+      setCustomTopic("");
+      onHandleInputChange("topic", suggestion);
+    },
+    [onHandleInputChange],
+  );
 
-  const handleCustomTopicChange = (value) => {
-    setCustomTopic(value);
-    setSelectedTopic("");
-    onHandleInputChange("topic", value);
-  };
+  const handleCustomTopicChange = useCallback(
+    (value) => {
+      setCustomTopic(value);
+      setSelectedTopic("");
+      pushTopic(value);
+    },
+    [pushTopic],
+  );
 
-  const handleScriptSelect = (index) => {
-    setSelectedScriptIndex(index);
-    // Pass the selected script to parent component
-    onHandleInputChange("script", scripts[index].content);
-  };
+  const handleScriptSelect = useCallback(
+    (index) => {
+      haptic(8);
+      setSelectedScriptIndex(index);
+      // Pass the selected script to parent component
+      onHandleInputChange("script", scripts[index].content);
+    },
+    [onHandleInputChange, scripts],
+  );
+
+  const activeTopic = customTopic.trim() || selectTopic;
+
+  // Word counts are a property of the drafts, not of the render
+  const draftMeta = useMemo(
+    () => scripts.map((item) => item.content.trim().split(/\s+/).length),
+    [scripts],
+  );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {/* Project Title Section */}
-      <div className="space-y-3">
-        <div className="flex items-center gap-3">
-          <div className="w-5 h-5 bg-blue-100 dark:bg-blue-900/30 rounded-full flex items-center justify-center">
-            <span className="text-blue-600 dark:text-blue-400 text-xs font-semibold">
-              📝
-            </span>
-          </div>
-          <h3 className="text-lg font-semibold text-white">Project Title</h3>
-        </div>
+      <div className="space-y-2">
+        <label htmlFor="video-title" className="block text-sm text-foreground">
+          Title
+        </label>
         <Input
-          placeholder="Enter a compelling title for your video..."
+          id="video-title"
+          placeholder="Why Roman roads still hold"
           onChange={(event) =>
             onHandleInputChange("title", event?.target.value)
           }
-          className="h-12 text-base border-2 border-gray-700 focus:border-blue-500 rounded-lg transition-colors duration-200 bg-gray-800 text-white placeholder-gray-400"
         />
       </div>
 
       {/* Video Topic Section */}
-      <div className="space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="w-5 h-5 bg-purple-100 dark:bg-purple-900/30 rounded-full flex items-center justify-center">
-            <span className="text-purple-600 dark:text-purple-400 text-xs font-semibold">
-              🎯
-            </span>
-          </div>
-          <div>
-            <h3 className="text-lg font-semibold text-white">Video Topic</h3>
-            <p className="text-gray-400 text-sm">
-              Choose from suggestions or write your own
-            </p>
-          </div>
+      <div className="space-y-3">
+        <div>
+          <h3 className="text-sm text-foreground">Topic</h3>
+          <p className="mt-1 text-sm leading-5 text-text-secondary">
+            Pick a starting point or describe the idea yourself
+          </p>
         </div>
 
         <Tabs defaultValue="suggestion" className="w-full">
-          <TabsList className="grid w-full grid-cols-2 h-10 bg-gray-800 rounded-lg p-1">
-            <TabsTrigger
-              value="suggestion"
-              className="data-[state=active]:bg-gray-700 data-[state=active]:text-white text-gray-300 rounded-md transition-all duration-200"
-            >
-              Suggestions
-            </TabsTrigger>
-            <TabsTrigger
-              value="your_topic"
-              className="data-[state=active]:bg-gray-700 data-[state=active]:text-white text-gray-300 rounded-md transition-all duration-200"
-            >
-              Your Topic
-            </TabsTrigger>
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="suggestion">Suggestions</TabsTrigger>
+            <TabsTrigger value="your_topic">Your topic</TabsTrigger>
           </TabsList>
 
           <TabsContent value="suggestion" className="mt-4">
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-              {suggestions.map((suggestion) => (
-                <Button
-                  variant={suggestion === selectTopic ? "default" : "outline"}
-                  key={suggestion}
-                  className={`relative h-12 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-all duration-300 ${
-                    suggestion === selectTopic
-                      ? "bg-purple-200 text-black shadow-lg scale-105 border-2 border-purple-500"
-                      : "hover:scale-105 hover:shadow-md border-2 bg-gray-800 border-gray-700 text-white hover:text-white hover:border-blue-500"
-                  }`}
-                  onClick={() => handleSuggestionClick(suggestion)}
-                >
-                  {suggestion}
-                </Button>
-              ))}
+            <div className="flex flex-wrap gap-2">
+              {suggestions.map((suggestion) => {
+                const isSelected = suggestion === selectTopic;
+                return (
+                  <button
+                    type="button"
+                    key={suggestion}
+                    onClick={() => handleSuggestionClick(suggestion)}
+                    aria-pressed={isSelected}
+                    className={cn(
+                      chip,
+                      isSelected
+                        ? "border-primary bg-accent-soft text-foreground"
+                        : "border-border bg-surface text-text-secondary hover:border-border-strong hover:text-foreground",
+                    )}
+                  >
+                    {suggestion}
+                  </button>
+                );
+              })}
             </div>
           </TabsContent>
 
           <TabsContent value="your_topic" className="mt-4">
-            <div className="space-y-3">
-              <h4 className="text-base font-medium text-white">
-                Enter your own topic
-              </h4>
-              <Textarea
-                placeholder="Describe your video idea in detail..."
-                value={customTopic}
-                onChange={(event) =>
-                  handleCustomTopicChange(event.target.value)
-                }
-                className={`min-h-[100px] text-base border-2 transition-all duration-300 rounded-lg resize-none bg-gray-800 text-white placeholder-gray-400 ${
-                  customTopic.trim()
-                    ? "border-blue-500 ring-2 ring-blue-500/20"
-                    : "border-gray-700 focus:border-blue-500"
-                }`}
-              />
-
-              {/* Custom Topic Indicator */}
-              {customTopic.trim() && (
-                <div className="flex items-center gap-2 p-2 bg-blue-900/20 rounded-lg border border-blue-800">
-                  <span className="text-blue-400">✓</span>
-                  <span className="text-blue-300 text-sm font-medium">
-                    Custom topic selected
-                  </span>
-                </div>
-              )}
-            </div>
+            <Textarea
+              placeholder="A 30-second retelling of how the Appian Way was built"
+              value={customTopic}
+              onChange={(event) => handleCustomTopicChange(event.target.value)}
+              className="min-h-[104px] text-sm"
+            />
           </TabsContent>
         </Tabs>
       </div>
 
       {/* Generate Script Button */}
-      <div className="pt-2">
-        <Button
-          className="w-full h-12 text-base font-semibold bg-gradient-to-r from-green-600 to-teal-600 hover:from-green-700 hover:to-teal-700 text-white shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1"
-          disabled={loading || (!selectTopic && !customTopic.trim())}
-          onClick={GenerateScript}
-        >
-          {loading ? (
-            <Loader2Icon className="animate-spin mr-2 h-4 w-4" />
-          ) : (
-            <Sparkles className="mr-2 h-4 w-4" />
-          )}
-          Generate Script
-        </Button>
-      </div>
+      <Button
+        className="w-full"
+        disabled={loading || !activeTopic}
+        onClick={GenerateScript}
+      >
+        {loading ? (
+          <Loader2 className="size-4 animate-spin" strokeWidth={1.5} />
+        ) : null}
+        {loading ? "Writing drafts" : "Generate scripts"}
+      </Button>
 
       {/* Script Selection */}
       {scripts.length > 0 && (
-        <div className="space-y-4">
-          <div className="text-center">
-            <h3 className="text-xl font-bold text-white mb-2">
-              Choose Your Script
-            </h3>
-            <p className="text-gray-400 text-sm">
-              Select the script that best fits your vision
+        <div className="motion-enter space-y-4">
+          <div>
+            <h3 className="text-sm text-foreground">Pick a draft</h3>
+            <p className="mt-1 text-sm leading-5 text-text-secondary">
+              Both run about thirty seconds. The one you keep becomes the video.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {scripts.map((item, index) => (
-              <div
-                key={index}
-                onClick={() => handleScriptSelect(index)}
-                className={`
-                  relative p-4 rounded-xl whitespace-pre-wrap text-sm shadow-lg border-2 cursor-pointer 
-                  transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] outline-none 
-                  focus-visible:ring-2 focus-visible:ring-blue-500 hover:-translate-y-1 
-                  hover:shadow-xl hover:bg-gray-800
-                  ${
-                    selectedScriptIndex === index
-                      ? "border-blue-500 bg-gray-800 shadow-xl"
-                      : "border-gray-700 hover:border-blue-500 bg-gray-900"
-                  }
-                `}
-              >
-                {/* Script Header */}
-                <div className="flex items-center gap-3 mb-3">
-                  <div
-                    className={`w-8 h-8 rounded-full flex items-center justify-center ${
-                      selectedScriptIndex === index
-                        ? "bg-blue-500 text-white"
-                        : "bg-gray-700 text-gray-300"
-                    }`}
-                  >
-                    <FileText className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <span
-                      className={`text-sm font-semibold ${
-                        selectedScriptIndex === index
-                          ? "text-blue-300"
-                          : "text-gray-400"
-                      }`}
-                    >
-                      Script {index + 1}
+          <div className="grid gap-4 md:grid-cols-2">
+            {scripts.map((item, index) => {
+              const isSelected = selectedScriptIndex === index;
+              const words = draftMeta[index];
+              return (
+                <button
+                  type="button"
+                  key={index}
+                  onClick={() => handleScriptSelect(index)}
+                  aria-pressed={isSelected}
+                  className={cn(
+                    "press-wide rounded-lg border p-4 text-start",
+                    isSelected
+                      ? "border-primary bg-accent-soft"
+                      : "border-border bg-surface hover:bg-surface-raised",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-mono text-xs tabular text-text-muted">
+                      Draft {index + 1} · {words} words
                     </span>
-                    {selectedScriptIndex === index && (
-                      <div className="flex items-center gap-1 mt-1">
-                        <span className="text-blue-400 text-xs">
-                          ✓ Selected
-                        </span>
-                      </div>
-                    )}
+                    {isSelected ? (
+                      <span className="pop-in inline-flex items-center gap-1.5 text-xs text-primary">
+                        <Check className="size-3.5" strokeWidth={1.5} />
+                        Kept
+                      </span>
+                    ) : null}
                   </div>
-                </div>
 
-                {/* Script Content */}
-                <div className="text-gray-200 leading-relaxed">
-                  {item.content}
-                </div>
-              </div>
-            ))}
+                  {/* Script Content */}
+                  <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-foreground">
+                    {item.content}
+                  </p>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -284,4 +262,6 @@ function Topic({ onHandleInputChange, currentTopic = "" }) {
   );
 }
 
-export default Topic;
+// Memoized: the parent re-renders whenever any field in the form changes, and
+// nothing here depends on the fields this component does not own.
+export default React.memo(Topic);

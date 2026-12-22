@@ -18,6 +18,9 @@ export function useSupabaseQuery(queryFn, dependencies = [], options = {}) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [lastFetched, setLastFetched] = useState(null);
+  // Same moment as lastFetched, kept where an event handler can read it without
+  // rendering against a clock
+  const lastFetchedAt = useRef(0);
 
   const queryKey = useMemo(() => {
     return JSON.stringify({ queryFn: queryFn.toString(), dependencies });
@@ -26,6 +29,14 @@ export function useSupabaseQuery(queryFn, dependencies = [], options = {}) {
   const cacheKey = useMemo(() => {
     return `query_${queryKey}`;
   }, [queryKey]);
+
+  // Call sites pass inline arrows, so the function's identity changes on every
+  // render while its key does not. Holding it in a ref keeps fetchData, and with
+  // it the fetching effect, stable instead of re-running on each render.
+  const queryFnRef = useRef(queryFn);
+  useEffect(() => {
+    queryFnRef.current = queryFn;
+  }, [queryFn]);
 
   const fetchData = useCallback(
     async (force = false) => {
@@ -37,6 +48,7 @@ export function useSupabaseQuery(queryFn, dependencies = [], options = {}) {
         if (!force && cached && now - cached.timestamp < cacheTime) {
           setData(cached.data);
           setLastFetched(cached.timestamp);
+          lastFetchedAt.current = cached.timestamp;
           setLoading(false);
           return;
         }
@@ -44,7 +56,7 @@ export function useSupabaseQuery(queryFn, dependencies = [], options = {}) {
         setLoading(true);
         setError(null);
 
-        const result = await queryFn();
+        const result = await queryFnRef.current();
 
         // Cache the result
         queryCache.set(cacheKey, {
@@ -54,13 +66,14 @@ export function useSupabaseQuery(queryFn, dependencies = [], options = {}) {
 
         setData(result);
         setLastFetched(now);
+        lastFetchedAt.current = now;
       } catch (err) {
         setError(err);
       } finally {
         setLoading(false);
       }
     },
-    [queryFn, cacheKey, cacheTime]
+    [cacheKey, cacheTime],
   );
 
   // Memoized refetch function
@@ -68,40 +81,47 @@ export function useSupabaseQuery(queryFn, dependencies = [], options = {}) {
     fetchData(true);
   }, [fetchData]);
 
-  // Check if data is stale
-  const isStale = useMemo(() => {
-    if (!lastFetched || staleTime === 0) return false;
-    return Date.now() - lastFetched > staleTime;
-  }, [lastFetched, staleTime]);
-
   useEffect(() => {
-    if (enabled) {
-      fetchData();
-    }
+    if (!enabled) return undefined;
+
+    let cancelled = false;
+    // Handed to a microtask rather than called in the effect body: a cache hit
+    // would otherwise set state during the same commit that mounted this, and a
+    // query that resolves after an unmount would land on a dead component
+    Promise.resolve().then(() => {
+      if (!cancelled) fetchData();
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [enabled, fetchData]);
 
   // Window focus refetch
   useEffect(() => {
-    if (!refetchOnWindowFocus) return;
+    if (!refetchOnWindowFocus) return undefined;
 
     const handleFocus = () => {
-      if (isStale) {
+      // Staleness is only ever asked at the moment of the event, so the clock
+      // read lives here instead of in a value computed on every render
+      const stamp = lastFetchedAt.current;
+      if (staleTime > 0 && stamp && Date.now() - stamp > staleTime) {
         refetch();
       }
     };
 
     window.addEventListener("focus", handleFocus);
     return () => window.removeEventListener("focus", handleFocus);
-  }, [refetchOnWindowFocus, isStale, refetch]);
+  }, [refetchOnWindowFocus, staleTime, refetch]);
 
   // Cleanup cache on unmount
   useEffect(() => {
-    return () => {
-      // Keep cache for a bit longer in case component remounts
-      setTimeout(() => {
-        queryCache.delete(cacheKey);
-      }, cacheTime);
-    };
+    const timer = setTimeout(() => {
+      queryCache.delete(cacheKey);
+    }, cacheTime);
+    // Re-running this effect must not leave a timer that deletes a cache entry
+    // the remounted query is still serving from.
+    return () => clearTimeout(timer);
   }, [cacheKey, cacheTime]);
 
   return {
@@ -109,56 +129,68 @@ export function useSupabaseQuery(queryFn, dependencies = [], options = {}) {
     loading,
     error,
     refetch,
-    isStale,
     lastFetched,
   };
 }
 
 // Hook for mutations (similar to useMutation)
 export function useSupabaseMutation(mutationFn, options = {}) {
-  const { onSuccess, onError, onSettled, optimisticUpdate } = options;
+  // Same reasoning as the query: the function and the callbacks come from the
+  // render scope, so they are read through a ref to keep mutate stable.
+  const mutationFnRef = useRef(mutationFn);
+  const optionsRef = useRef(options);
+  useEffect(() => {
+    mutationFnRef.current = mutationFn;
+    optionsRef.current = options;
+  }, [mutationFn, options]);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [data, setData] = useState(null);
 
-  const mutate = useCallback(
-    async (...args) => {
-      try {
-        setLoading(true);
-        setError(null);
+  const mutate = useCallback(async (...args) => {
+    const { onSuccess, onError, onSettled, optimisticUpdate } =
+      optionsRef.current;
+    // Tracked locally rather than read back out of state: by the time the
+    // finally block runs, the state still holds the previous call's result
+    let outcome = null;
+    let failure = null;
 
-        // Apply optimistic update if provided
-        if (optimisticUpdate) {
-          optimisticUpdate(...args);
-        }
+    try {
+      setLoading(true);
+      setError(null);
 
-        const result = await mutationFn(...args);
-        setData(result);
-
-        if (onSuccess) {
-          onSuccess(result, ...args);
-        }
-
-        return result;
-      } catch (err) {
-        setError(err);
-
-        if (onError) {
-          onError(err, ...args);
-        }
-
-        throw err;
-      } finally {
-        setLoading(false);
-
-        if (onSettled) {
-          onSettled(data, error, ...args);
-        }
+      // Apply optimistic update if provided
+      if (optimisticUpdate) {
+        optimisticUpdate(...args);
       }
-    },
-    [mutationFn, onSuccess, onError, onSettled, optimisticUpdate]
-  );
+
+      const result = await mutationFnRef.current(...args);
+      setData(result);
+      outcome = result;
+
+      if (onSuccess) {
+        onSuccess(result, ...args);
+      }
+
+      return result;
+    } catch (err) {
+      setError(err);
+      failure = err;
+
+      if (onError) {
+        onError(err, ...args);
+      }
+
+      throw err;
+    } finally {
+      setLoading(false);
+
+      if (onSettled) {
+        onSettled(outcome, failure, ...args);
+      }
+    }
+  }, []);
 
   return { mutate, loading, error, data };
 }
@@ -179,7 +211,7 @@ export function useUserByEmail(email) {
       enabled: !!email,
       cacheTime: 10 * 60 * 1000,
       staleTime: 5 * 60 * 1000,
-    }
+    },
   );
 }
 
@@ -191,7 +223,7 @@ export function useVideosByEmail(email) {
       enabled: !!email,
       cacheTime: 2 * 60 * 1000, // 2 minutes for videos
       staleTime: 1 * 60 * 1000, // 1 minute
-    }
+    },
   );
 }
 
@@ -210,43 +242,43 @@ export function useVideoById(videoId) {
       enabled: !!videoId,
       cacheTime: 5 * 60 * 1000,
       staleTime: 2 * 60 * 1000,
-    }
+    },
   );
 }
 
 export function useCreateUser() {
   return useSupabaseMutation(
-    supabaseService.createNewUser.bind(supabaseService)
+    supabaseService.createNewUser.bind(supabaseService),
   );
 }
 
 export function useCreateVideo() {
   return useSupabaseMutation(
-    supabaseService.createVideoData.bind(supabaseService)
+    supabaseService.createVideoData.bind(supabaseService),
   );
 }
 
 export function useUpdateVideo() {
   return useSupabaseMutation(
-    supabaseService.updateVideoData.bind(supabaseService)
+    supabaseService.updateVideoData.bind(supabaseService),
   );
 }
 
 export function useDeleteVideo() {
   return useSupabaseMutation(
-    supabaseService.deleteVideoData.bind(supabaseService)
+    supabaseService.deleteVideoData.bind(supabaseService),
   );
 }
 
 export function useTestDatabase() {
   return useSupabaseMutation(
-    supabaseService.testDatabaseConnection.bind(supabaseService)
+    supabaseService.testDatabaseConnection.bind(supabaseService),
   );
 }
 
 export function useCreateTestVideo() {
   return useSupabaseMutation(
-    supabaseService.createSimpleTestVideo.bind(supabaseService)
+    supabaseService.createSimpleTestVideo.bind(supabaseService),
   );
 }
 

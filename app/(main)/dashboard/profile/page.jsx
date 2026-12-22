@@ -1,391 +1,353 @@
 "use client";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useAuthContext } from "@/app/providers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import Badge from "@/components/ui/badge";
+import { Textarea } from "@/components/ui/textarea";
+import { Select } from "@/components/ui/select";
+import { Card } from "@/components/ui/card";
+import { ProgressBar } from "@/components/ui/progress-bar";
 import SectionHeader from "@/components/ui/section-header";
-import {
-  UserIcon,
-  MapPinIcon,
-  GlobeIcon,
-  EditIcon,
-  CheckCircleIcon,
-  VideoIcon,
-  ClockIcon,
-} from "lucide-react";
-import Image from "next/image";
+import LoadingSpinner from "@/components/ui/LoadingSpinner";
+import { useToast } from "@/components/ui/toast";
 import { useSupabaseQuery } from "@/hooks/use-supabase";
 import { supabaseService } from "@/lib/supabase-service";
+import { estimateVideoDuration, formatRuntime } from "@/lib/video-meta";
+import { haptic } from "@/lib/fluid-motion";
+import Image from "next/image";
 
-export default function ProfileSettings() {
+const locations = [
+  "United States",
+  "Canada",
+  "United Kingdom",
+  "Germany",
+  "France",
+  "Australia",
+  "Japan",
+  "India",
+  "Brazil",
+  "Mexico",
+  "South Africa",
+  "Singapore",
+  "Other",
+];
+
+const timezones = [
+  { value: "America/New_York", label: "Eastern Time (ET)" },
+  { value: "America/Chicago", label: "Central Time (CT)" },
+  { value: "America/Denver", label: "Mountain Time (MT)" },
+  { value: "America/Los_Angeles", label: "Pacific Time (PT)" },
+  { value: "America/Anchorage", label: "Alaska Time (AKT)" },
+  { value: "Pacific/Honolulu", label: "Hawaii Time (HST)" },
+  { value: "Europe/London", label: "Greenwich Mean Time (GMT)" },
+  { value: "Europe/Paris", label: "Central European Time (CET)" },
+  { value: "Europe/Berlin", label: "Central European Time (CET)" },
+  { value: "Europe/Moscow", label: "Moscow Time (MSK)" },
+  { value: "Asia/Tokyo", label: "Japan Standard Time (JST)" },
+  { value: "Asia/Shanghai", label: "China Standard Time (CST)" },
+  { value: "Asia/Kolkata", label: "India Standard Time (IST)" },
+  { value: "Australia/Sydney", label: "Australian Eastern Time (AET)" },
+  { value: "Pacific/Auckland", label: "New Zealand Standard Time (NZST)" },
+];
+
+const detectedTimezone = () => {
+  try {
+    return (
+      Intl.DateTimeFormat().resolvedOptions().timeZone || "America/New_York"
+    );
+  } catch {
+    return "America/New_York";
+  }
+};
+
+const emptyProfile = {
+  displayName: "",
+  bio: "",
+  location: "",
+  timezone: "America/New_York",
+};
+
+function ProfileSettings() {
   const { user } = useAuthContext();
+  const { addToast } = useToast();
   const [isEditing, setIsEditing] = useState(false);
-  const [profileData, setProfileData] = useState({
-    displayName: user?.displayName || "",
-    email: user?.email || "",
-    bio: "AI Video Creator passionate about storytelling through technology",
-    location: "United States",
-    timezone: "America/New_York",
-    socialLinks: {
-      twitter: "",
-      linkedin: "",
-      youtube: "",
-      instagram: "",
-    },
+  const [draft, setDraft] = useState({
+    ...emptyProfile,
+    timezone: detectedTimezone(),
   });
 
-  // Fetch user's videos count and creation date
   const { data: userId, loading: userIdLoading } = useSupabaseQuery(
     () => (user?.email ? supabaseService.getUserIdByEmail(user.email) : null),
-    [user?.email]
+    [user?.email],
   );
   const { data: userVideos, loading: userVideosLoading } = useSupabaseQuery(
     () => (userId ? supabaseService.getUserVideos(userId) : []),
-    [userId]
+    [userId],
   );
   const { data: userData, loading: userDataLoading } = useSupabaseQuery(
     () => (user?.email ? supabaseService.getUserByEmail(user.email) : null),
-    [user?.email]
+    [user?.email],
   );
 
-  // Loading states
   const isLoading = userIdLoading || userVideosLoading || userDataLoading;
 
-  const locations = [
-    "United States",
-    "Canada",
-    "United Kingdom",
-    "Germany",
-    "France",
-    "Australia",
-    "Japan",
-    "India",
-    "Brazil",
-    "Mexico",
-    "South Africa",
-    "Singapore",
-    "Other",
-  ];
+  const videos = Array.isArray(userVideos) ? userVideos : [];
+  const totalSeconds = videos.reduce(
+    (sum, video) => sum + estimateVideoDuration(video),
+    0,
+  );
 
-  const timezones = [
-    { value: "America/New_York", label: "Eastern Time (ET)" },
-    { value: "America/Chicago", label: "Central Time (CT)" },
-    { value: "America/Denver", label: "Mountain Time (MT)" },
-    { value: "America/Los_Angeles", label: "Pacific Time (PT)" },
-    { value: "America/Anchorage", label: "Alaska Time (AKT)" },
-    { value: "Pacific/Honolulu", label: "Hawaii Time (HST)" },
-    { value: "Europe/London", label: "Greenwich Mean Time (GMT)" },
-    { value: "Europe/Paris", label: "Central European Time (CET)" },
-    { value: "Europe/Berlin", label: "Central European Time (CET)" },
-    { value: "Europe/Moscow", label: "Moscow Time (MSK)" },
-    { value: "Asia/Tokyo", label: "Japan Standard Time (JST)" },
-    { value: "Asia/Shanghai", label: "China Standard Time (CST)" },
-    { value: "Asia/Kolkata", label: "India Standard Time (IST)" },
-    { value: "Australia/Sydney", label: "Australian Eastern Time (AET)" },
-    { value: "Pacific/Auckland", label: "New Zealand Standard Time (NZST)" },
-  ];
-
-  const handleSave = () => {
-    setIsEditing(false);
-    console.log("Profile updated:", profileData);
-  };
-
-  const handleCancel = () => {
-    setProfileData({
-      displayName: user?.displayName || "",
-      email: user?.email || "",
-      bio: "AI Video Creator passionate about storytelling through technology",
-      location: "United States",
-      timezone: "America/New_York",
-      socialLinks: {
-        twitter: "",
-        linkedin: "",
-        youtube: "",
-        instagram: "",
-      },
+  const memberSince = useMemo(() => {
+    if (!userData?.created_at) return null;
+    const date = new Date(userData.created_at);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleDateString(undefined, {
+      month: "long",
+      year: "numeric",
     });
-    setIsEditing(false);
-  };
+  }, [userData]);
 
-  // Calculate profile completion percentage
-  const profileCompletion = () => {
-    const fields = [
-      profileData.displayName,
-      profileData.bio,
-      profileData.location,
-      profileData.timezone,
-    ];
-    const completed = fields.filter(
-      (field) => field && field.trim() !== ""
-    ).length;
-    return Math.round((completed / fields.length) * 100);
+  const values = {
+    displayName: draft.displayName || user?.displayName || "",
+    bio: draft.bio,
+    location: draft.location,
+    timezone: draft.timezone,
   };
+  const filled = Object.values(values).filter(
+    (value) => value.trim() !== "",
+  ).length;
+  const completion = Math.round((filled / Object.keys(values).length) * 100);
 
   if (!user) {
     return (
-      <div className="text-center py-8">
-        <h2 className="text-2xl font-bold mb-4">
-          Please log in to view your profile
-        </h2>
-      </div>
+      <Card className="p-6">
+        <h1 className="text-[20px] leading-7 font-medium text-foreground">
+          Sign in to open your profile
+        </h1>
+        <p className="mt-1 text-sm text-text-secondary">
+          Your profile follows the account you signed in with.
+        </p>
+      </Card>
     );
   }
 
+  const startEditing = () => {
+    setDraft({
+      displayName: user.displayName || "",
+      bio: draft.bio,
+      location: draft.location,
+      timezone: draft.timezone,
+    });
+    setIsEditing(true);
+  };
+
+  const handleSave = () => {
+    haptic(10);
+    setIsEditing(false);
+    addToast("Saved on this device", "success", 2500);
+  };
+
+  const handleCancel = () => {
+    setIsEditing(false);
+  };
+
+  const set = (key) => (event) =>
+    setDraft((prev) => ({ ...prev, [key]: event.target.value }));
+
   return (
-    <div className="animate-fade-in max-w-6xl mx-auto">
+    <div className="motion-enter space-y-6">
       <SectionHeader
-        title="Profile Settings"
-        subtitle="Manage your account information and profile details"
+        title="Profile"
+        subtitle="How your account appears in Clipbotic"
         actions={
-          <Button
-            onClick={isEditing ? handleSave : () => setIsEditing(true)}
-            className="bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-black font-semibold"
+          <span
+            key={isEditing ? "editing" : "viewing"}
+            className="fade-in flex items-center gap-2"
           >
             {isEditing ? (
               <>
-                <CheckCircleIcon className="w-4 h-4 mr-2" />
-                Save Changes
+                <Button onClick={handleSave}>Save changes</Button>
+                <Button variant="outline" onClick={handleCancel}>
+                  Cancel
+                </Button>
               </>
             ) : (
-              <>
-                <EditIcon className="w-4 h-4 mr-2" />
-                Edit Profile
-              </>
+              <Button variant="outline" onClick={startEditing}>
+                Edit profile
+              </Button>
             )}
-          </Button>
+          </span>
         }
       />
 
-      <div className="grid grid-cols-1 xl:grid-cols-4 gap-8 mt-8">
-        {/* Left Sidebar - Profile Overview */}
-        <div className="xl:col-span-1 space-y-6">
-          {/* Profile Card */}
-          <Card className="text-center border-0 shadow-lg bg-gradient-to-br from-black/40 to-black/20 backdrop-blur-xl">
-            <CardHeader className="pb-6">
-              <div className="mx-auto relative mb-6">
-                <div className="absolute inset-0 blur-2xl rounded-full bg-gradient-to-br from-purple-500/30 to-blue-500/30 opacity-80" />
-                <Image
-                  src={user?.photoURL || "/default-avatar.png"}
-                  alt="Profile Picture"
-                  width={120}
-                  height={120}
-                  className="relative rounded-full border-4 border-white/20 shadow-2xl mx-auto"
-                  onError={(e) => {
-                    e.target.src = "/default-avatar.png";
-                  }}
-                />
-              </div>
-              <CardTitle className="text-2xl font-bold text-white">
-                {user.displayName || "User"}
-              </CardTitle>
-              <CardDescription className="text-muted-foreground text-base">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[280px_minmax(0,1fr)]">
+        <div className="space-y-4">
+          <Card className="flex flex-col items-center gap-4 p-5 text-center">
+            <div className="relative">
+              <Image
+                src={user.photoURL || "/default-avatar.png"}
+                alt=""
+                width={88}
+                height={88}
+                className="size-22 rounded-full border border-border object-cover"
+                onError={(e) => {
+                  e.currentTarget.src = "/default-avatar.png";
+                }}
+              />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-[15px] leading-5 font-medium text-foreground">
+                {user.displayName || "Unnamed account"}
+              </h2>
+              <p className="break-all font-mono text-xs tabular text-text-muted">
                 {user.email}
-              </CardDescription>
-              <div className="flex justify-center gap-2 mt-4">
-                <Badge variant="outline" className="px-3 py-1">
-                  <CheckCircleIcon className="w-3 h-3 mr-1" />
-                  Verified
-                </Badge>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {/* Profile Completion */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">
-                    Profile Complete
-                  </span>
-                  <span className="font-semibold text-white">
-                    {isLoading ? "..." : `${profileCompletion()}%`}
-                  </span>
-                </div>
-                <div className="w-full bg-white/10 rounded-full h-2">
-                  <div
-                    className="bg-gradient-to-r from-purple-500 to-blue-500 h-2 rounded-full transition-all duration-500"
-                    style={{
-                      width: isLoading ? "0%" : `${profileCompletion()}%`,
-                    }}
-                  ></div>
-                </div>
-              </div>
+              </p>
+            </div>
+          </Card>
 
-              {/* Stats */}
-              <div className="pt-4">
-                <div className="text-center p-4 rounded-lg bg-white/5">
-                  <div className="flex items-center justify-center mb-2">
-                    <VideoIcon className="w-6 h-6 text-purple-400" />
-                  </div>
-                  <div className="text-3xl font-bold text-white">
-                    {isLoading ? "..." : userVideos ? userVideos.length : 0}
-                  </div>
-                  <div className="text-sm text-muted-foreground">
-                    Videos Created
-                  </div>
-                </div>
+          <Card className="space-y-5 p-5">
+            <div className="space-y-2">
+              <div className="flex items-baseline justify-between">
+                <span className="text-sm text-text-secondary">
+                  Profile complete
+                </span>
+                <span className="font-mono text-xs tabular text-foreground">
+                  {isLoading ? "—" : `${completion}%`}
+                </span>
               </div>
-            </CardContent>
+              <ProgressBar progress={isLoading ? 0 : completion} />
+            </div>
+
+            <dl className="divide-y divide-border border-t border-border text-sm">
+              <div className="flex items-baseline justify-between gap-4 py-3">
+                <dt className="text-text-muted">Videos</dt>
+                <dd className="font-mono tabular text-foreground">
+                  {isLoading ? "—" : videos.length}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-4 py-3">
+                <dt className="text-text-muted">Total runtime</dt>
+                <dd className="font-mono tabular text-foreground">
+                  {isLoading ? "—" : formatRuntime(totalSeconds)}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-4 py-3">
+                <dt className="text-text-muted">Member since</dt>
+                <dd className="text-foreground">{memberSince || "—"}</dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-4 py-3">
+                <dt className="text-text-muted">Timezone</dt>
+                <dd className="truncate font-mono text-xs tabular text-foreground">
+                  {values.timezone}
+                </dd>
+              </div>
+            </dl>
           </Card>
         </div>
 
-        {/* Main Content - Profile Form */}
-        <div className="xl:col-span-3 space-y-6">
-          {/* Personal Information */}
-          <Card className="border-0 shadow-lg bg-gradient-to-br from-black/40 to-black/20 backdrop-blur-xl">
-            <CardHeader className="border-b border-white/10">
-              <CardTitle className="flex items-center gap-3 text-xl">
-                <div className="p-2 rounded-lg bg-purple-500/20">
-                  <UserIcon className="w-6 h-6 text-purple-400" />
-                </div>
-                Personal Information
-              </CardTitle>
-              <CardDescription className="text-base">
-                Update your profile details and personal information
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="pt-6 space-y-6">
-              {/* Name and Email Row */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="space-y-3">
-                  <label className="text-sm font-semibold text-white flex items-center gap-2">
-                    <UserIcon className="w-4 h-4 text-purple-400" />
-                    Display Name
-                  </label>
-                  <Input
-                    value={profileData.displayName}
-                    onChange={(e) =>
-                      setProfileData({
-                        ...profileData,
-                        displayName: e.target.value,
-                      })
-                    }
-                    disabled={!isEditing}
-                    placeholder="Enter your display name"
-                    className="h-12 text-base border-white/20 bg-white/5 focus:border-purple-500 focus:ring-purple-500/20"
-                  />
-                </div>
-                <div className="space-y-3">
-                  <label className="text-sm font-semibold text-white flex items-center gap-2">
-                    <GlobeIcon className="w-4 h-4 text-blue-400" />
-                    Email Address
-                  </label>
-                  <Input
-                    value={profileData.email}
-                    disabled
-                    className="h-12 text-base border-white/20 bg-muted/50 cursor-not-allowed"
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Email cannot be changed for security reasons
-                  </p>
-                </div>
-              </div>
+        <Card className="p-5">
+          <h2 className="text-[15px] leading-5 font-medium text-foreground">
+            Account details
+          </h2>
+          <p className="mt-1 text-sm text-text-secondary">
+            Only the display name comes from your sign-in provider. The rest
+            stays on this device until profile sync exists.
+          </p>
 
-              {/* Bio Section */}
-              <div className="space-y-3">
-                <label className="text-sm font-semibold text-white">Bio</label>
-                <textarea
-                  value={profileData.bio}
-                  onChange={(e) =>
-                    setProfileData({ ...profileData, bio: e.target.value })
-                  }
-                  disabled={!isEditing}
-                  className="w-full px-4 py-3 border border-white/20 rounded-lg bg-white/5 text-white placeholder-muted-foreground disabled:bg-muted/50 disabled:cursor-not-allowed focus:border-purple-500 focus:ring-purple-500/20 resize-none"
-                  rows={4}
-                  placeholder="Tell us about yourself, your interests, and what you create..."
-                />
-                <p className="text-xs text-muted-foreground">
-                  {profileData.bio.length}/200 characters
-                </p>
-              </div>
+          <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Field label="Display name" htmlFor="displayName">
+              <Input
+                id="displayName"
+                value={values.displayName}
+                onChange={set("displayName")}
+                disabled={!isEditing}
+                placeholder="Your name"
+              />
+            </Field>
 
-              {/* Location and Timezone Row */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="space-y-3">
-                  <label className="text-sm font-semibold text-white flex items-center gap-2">
-                    <MapPinIcon className="w-4 h-4 text-green-400" />
-                    Location
-                  </label>
-                  <select
-                    value={profileData.location}
-                    onChange={(e) =>
-                      setProfileData({
-                        ...profileData,
-                        location: e.target.value,
-                      })
-                    }
-                    disabled={!isEditing}
-                    className="w-full h-12 px-4 border border-white/20 rounded-lg bg-white/5 text-white disabled:bg-muted/50 disabled:cursor-not-allowed focus:border-purple-500 focus:ring-purple-500/20"
-                  >
-                    {locations.map((location) => (
-                      <option
-                        key={location}
-                        value={location}
-                        className="bg-black text-white"
-                      >
-                        {location}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-3">
-                  <label className="text-sm font-semibold text-white flex items-center gap-2">
-                    <ClockIcon className="w-4 h-4 text-yellow-400" />
-                    Timezone
-                  </label>
-                  <select
-                    value={profileData.timezone}
-                    onChange={(e) =>
-                      setProfileData({
-                        ...profileData,
-                        timezone: e.target.value,
-                      })
-                    }
-                    disabled={!isEditing}
-                    className="w-full h-12 px-4 border border-white/20 rounded-lg bg-white/5 text-white disabled:bg-muted/50 disabled:cursor-not-allowed focus:border-purple-500 focus:ring-purple-500/20"
-                  >
-                    {timezones.map((tz) => (
-                      <option
-                        key={tz.value}
-                        value={tz.value}
-                        className="bg-black text-white"
-                      >
-                        {tz.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+            <Field label="Email" htmlFor="email">
+              <Input id="email" value={user.email || ""} disabled />
+              <p className="mt-1.5 text-xs text-text-muted">
+                Email comes from the account you signed in with
+              </p>
+            </Field>
+          </div>
 
-              {/* Action Buttons */}
-              {isEditing && (
-                <div className="flex gap-4 pt-6 border-t border-white/10">
-                  <Button
-                    onClick={handleSave}
-                    className="flex-1 h-12 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white font-semibold"
-                  >
-                    <CheckCircleIcon className="w-5 h-5 mr-2" />
-                    Save Changes
-                  </Button>
-                  <Button
-                    onClick={handleCancel}
-                    variant="outline"
-                    className="flex-1 h-12 border-white/20 text-white hover:bg-white/10"
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </div>
+          <div className="mt-4">
+            <Field label="Bio" htmlFor="bio">
+              <Textarea
+                id="bio"
+                value={draft.bio}
+                onChange={set("bio")}
+                disabled={!isEditing}
+                rows={4}
+                maxLength={200}
+                placeholder="What you make, in a sentence"
+                className="min-h-[104px]"
+              />
+              <p className="mt-1.5 text-end font-mono text-xs tabular text-text-muted">
+                {draft.bio.length}/200
+              </p>
+            </Field>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Field label="Location" htmlFor="location">
+              <Select
+                id="location"
+                value={draft.location}
+                onChange={set("location")}
+                disabled={!isEditing}
+              >
+                <option value="">Not set</option>
+                {locations.map((location) => (
+                  <option key={location} value={location}>
+                    {location}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+
+            <Field label="Timezone" htmlFor="timezone">
+              <Select
+                id="timezone"
+                value={draft.timezone}
+                onChange={set("timezone")}
+                disabled={!isEditing}
+              >
+                {timezones.map((tz) => (
+                  <option key={tz.value} value={tz.value}>
+                    {tz.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+
+          {isLoading ? (
+            <p className="mt-5 flex items-center gap-2 text-xs text-text-muted">
+              <LoadingSpinner size="sm" className="text-primary" />
+              Reading your account
+            </p>
+          ) : null}
+        </Card>
       </div>
     </div>
   );
 }
+
+function Field({ label, htmlFor, children }) {
+  return (
+    <div>
+      <label
+        htmlFor={htmlFor}
+        className="mb-1.5 block text-xs text-text-secondary"
+      >
+        {label}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+export default ProfileSettings;

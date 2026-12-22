@@ -1,19 +1,19 @@
 "use client";
-import React, { useState } from "react";
+import React, { useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import Image from "next/image";
 import {
-  HomeIcon,
-  VideoIcon,
-  SparklesIcon,
-  LogOutIcon,
-  UserIcon,
-  MoonIcon,
-  SunIcon,
-  ChevronDownIcon,
-  MenuIcon,
-  XIcon,
+  ChevronDown,
+  Clapperboard,
+  LayoutDashboard,
+  LogOut,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Sun,
+  User,
 } from "lucide-react";
 import {
   Sidebar,
@@ -21,168 +21,128 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarHeader,
+  SidebarIcon,
   SidebarItem,
+  SidebarLabel,
 } from "@/components/ui/sidebar";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import Wordmark from "@/components/Wordmark";
 import { useAuthContext } from "@/app/providers";
-import { useTheme } from "next-themes";
-import { signOut } from "firebase/auth";
-import { auth } from "@/configs/firebaseconfig";
+import { useFluidMenu } from "@/hooks/use-fluid-menu";
+import { useSlidingIndicator } from "@/hooks/use-sliding-indicator";
+import { useThemeToggle } from "@/hooks/use-theme-toggle";
+
+const menuItem =
+  "press flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-secondary hover:bg-surface-raised hover:text-foreground";
 
 function AppSidebar({ isOpen = true, onToggle }) {
   const pathname = usePathname();
-  const { user } = useAuthContext();
+  const { user, signOut } = useAuthContext();
   const router = useRouter();
-  const { theme, setTheme } = useTheme();
-  const [showDropdown, setShowDropdown] = useState(false);
+  const { theme, toggle } = useThemeToggle();
+  const {
+    isOpen: menuOpen,
+    closing: menuClosing,
+    mounted: menuMounted,
+    rootRef: menuRootRef,
+    triggerRef: menuTriggerRef,
+    toggle: toggleMenu,
+    hide: hideMenu,
+  } = useFluidMenu();
 
-  const handleSignOut = async () => {
-    try {
-      await signOut(auth);
-      router.push("/");
-    } catch (error) {
-      // Silent error handling for sign out
-    }
-  };
-
-  const toggleTheme = () => {
-    setTheme(theme === "light" ? "dark" : "light");
-  };
+  // The current page is marked by a rail that travels between rows, so leaving
+  // one section shows you where you went rather than just repainting
+  const navRef = useRef(null);
+  const railRef = useRef(null);
+  useSlidingIndicator({
+    containerRef: navRef,
+    markerRef: railRef,
+    activeSelector: '[data-slot="sidebar-item"][data-active="true"]',
+    axis: "y",
+  });
 
   const navigationItems = [
     {
       href: "/dashboard",
       label: "Dashboard",
-      icon: HomeIcon,
+      icon: LayoutDashboard,
       active: pathname === "/dashboard",
     },
     {
       href: "/dashboard/videos",
-      label: "My Videos",
-      icon: VideoIcon,
+      label: "Videos",
+      icon: Clapperboard,
       active: pathname.startsWith("/dashboard/videos"),
     },
   ];
 
   return (
-    <Sidebar
-      className={`transition-all duration-150 ${isOpen ? "w-64" : "w-16"}`}
-    >
-      <SidebarHeader className="no-hover-glow">
-        <div className="flex items-center justify-between w-full">
-          {isOpen ? (
-            <>
-              <Link href="/" className="flex-1">
-                <div className="flex flex-col w-full gap-2 cursor-pointer transition-opacity duration-200 hover:opacity-90 p-2 rounded-lg">
-                  <div className="flex items-center gap-3">
-                    <div className="relative">
-                      <Image
-                        src="/logo.svg"
-                        alt="Logo"
-                        width={28}
-                        height={28}
-                        className="drop-shadow-lg"
-                      />
-                    </div>
-                    <div className="flex flex-col">
-                      <h2 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-purple-400 via-blue-400 to-purple-500">
-                        Clipbotic
-                      </h2>
-                      <div className="flex items-center gap-1 -mb-2">
-                        <SparklesIcon className="w-3 h-3 text-purple-400" />
-                        <span className="text-xs text-muted-foreground/70 font-medium">
-                          AI Video Studio
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </Link>
+    <Sidebar className={isOpen ? "w-[264px]" : "w-16"}>
+      <SidebarHeader>
+        <div className="flex h-full w-full items-center justify-between gap-2">
+          <Link
+            href="/"
+            aria-label="Clipbotic home"
+            className="min-w-0 text-text-secondary"
+          >
+            <Wordmark size="sm" showLabel={isOpen} />
+          </Link>
 
-              {/* Toggle Button */}
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={onToggle}
-                className="group h-8 w-8 p-0 hover:bg-gradient-to-r hover:from-purple-600 hover:to-blue-600 active:bg-gradient-to-r active:from-purple-700 active:to-blue-700 hover:!text-white active:!text-white"
-              >
-                <XIcon className="h-4 w-4 transition-colors group-hover:!text-white group-active:!text-white" />
-              </Button>
-            </>
-          ) : (
-            <>
-              {/* Logo only for collapsed state */}
-              <Link href="/" className="flex-1 flex justify-center">
-                <div className="relative cursor-pointer transition-opacity duration-200 hover:opacity-90 p-2 rounded-lg">
-                  <Image
-                    src="/logo.svg"
-                    alt="Logo"
-                    width={28}
-                    height={28}
-                    className="drop-shadow-lg"
-                  />
-                </div>
-              </Link>
-
-              {/* Toggle Button for collapsed state */}
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={onToggle}
-                className="h-8 w-8 p-0 hover:bg-muted/50 absolute right-2"
-              >
-                <MenuIcon className="h-4 w-4" />
-              </Button>
-            </>
-          )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={onToggle}
+            aria-label={isOpen ? "Collapse sidebar" : "Expand sidebar"}
+          >
+            {isOpen ? (
+              <PanelLeftClose className="size-4" strokeWidth={1.5} />
+            ) : (
+              <PanelLeftOpen className="size-4" strokeWidth={1.5} />
+            )}
+          </Button>
         </div>
       </SidebarHeader>
 
       <SidebarContent>
-        <SidebarGroup>
-          <div className="mx-2 mb-4">
-            <Link href={"/dashboard/create"}>
-              <Button
-                className={`w-full bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-black font-semibold py-3 rounded-xl shadow-[0_8px_30px_rgba(124,58,237,0.3)] hover:shadow-[0_12px_40px_rgba(124,58,237,0.4)] transition-all duration-300 ${
-                  !isOpen ? "px-2" : ""
-                }`}
-              >
-                <SparklesIcon className="w-4 h-4" />
-                {isOpen && <span className="ml-2">Create New Video</span>}
-              </Button>
-            </Link>
-          </div>
+        <Link
+          href="/dashboard/create"
+          aria-label="Create a new video"
+          className={cn(
+            buttonVariants({ size: isOpen ? "default" : "icon" }),
+            isOpen ? "w-full" : "mx-auto flex justify-center",
+          )}
+        >
+          <Plus className="size-4" strokeWidth={1.5} />
+          {isOpen ? "New video" : null}
+        </Link>
 
-          <div className="space-y-2">
+        <SidebarGroup className="mt-8">
+          {isOpen ? <SidebarLabel>Workspace</SidebarLabel> : null}
+
+          <div ref={navRef} className="relative flex flex-col gap-1">
+            <span
+              ref={railRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute left-0 top-0 z-10 h-9 w-[3px] rounded-r-full bg-primary opacity-0 transition-[transform,opacity,height] duration-[280ms] ease-fluid"
+            />
+
             {navigationItems.map((item) => {
               const Icon = item.icon;
               return (
                 <Link key={item.href} href={item.href}>
-                  <SidebarItem
-                    className={`cursor-pointer ${
-                      item.active
-                        ? "border-[color-mix(in_oklab,var(--primary)_35%,transparent)] bg-[color-mix(in_oklab,var(--primary)_14%,transparent)] text-foreground shadow-[0_8px_24px_rgba(0,0,0,0.22)]"
-                        : "text-muted-foreground hover:text-foreground"
-                    } ${!isOpen ? "justify-center" : ""}`}
-                  >
-                    <div
-                      className={`p-1.5 rounded-lg transition-all duration-150 ${
-                        item.active
-                          ? "bg-gradient-to-br from-purple-600/30 to-blue-600/30"
-                          : "bg-muted/50 group-hover:bg-muted"
-                      }`}
+                  <SidebarItem active={item.active}>
+                    <SidebarIcon>
+                      <Icon className="size-4" strokeWidth={1.5} />
+                    </SidebarIcon>
+                    <span
+                      className={cn(
+                        "truncate transition-opacity duration-150 ease-out-quart",
+                        isOpen ? "opacity-100 delay-100" : "opacity-0",
+                      )}
                     >
-                      <Icon
-                        className={`h-4 w-4 ${
-                          item.active
-                            ? "text-purple-200"
-                            : "text-muted-foreground group-hover:text-foreground"
-                        }`}
-                      />
-                    </div>
-                    {isOpen && (
-                      <span className="font-medium">{item.label}</span>
-                    )}
+                      {item.label}
+                    </span>
                   </SidebarItem>
                 </Link>
               );
@@ -191,90 +151,105 @@ function AppSidebar({ isOpen = true, onToggle }) {
         </SidebarGroup>
       </SidebarContent>
 
-      <SidebarFooter>
-        <div className="relative w-full">
-          {user && (
-            <>
-              <div
-                className={`flex items-center cursor-pointer hover:opacity-90 transition-opacity duration-200 p-2 rounded-lg ${
-                  isOpen ? "gap-3" : "justify-center"
-                }`}
-                onClick={() => setShowDropdown(!showDropdown)}
-              >
-                <div className="relative">
-                  <div className="absolute inset-0 blur-md rounded-full bg-gradient-to-br from-purple-500/40 to-blue-500/40 opacity-60" />
-                  <Image
-                    src={user?.photoURL || "/default-avatar.png"}
-                    alt="User Profile"
-                    width={40}
-                    height={40}
-                    className="relative rounded-full border-2 border-border shadow-lg"
-                    onError={(e) => {
-                      e.target.src = "/default-avatar.png";
-                    }}
+      {user ? (
+        <SidebarFooter>
+          <div className="relative w-full" ref={menuRootRef}>
+            <button
+              ref={menuTriggerRef}
+              type="button"
+              onClick={toggleMenu}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              className={`press flex w-full items-center rounded-md p-2 text-start hover:bg-surface-raised ${
+                isOpen ? "gap-3" : "justify-center"
+              }`}
+            >
+              <Image
+                src={user?.photoURL || "/default-avatar.png"}
+                alt=""
+                width={28}
+                height={28}
+                className="size-7 shrink-0 rounded-full border border-border object-cover"
+                onError={(e) => {
+                  e.currentTarget.src = "/default-avatar.png";
+                }}
+              />
+              {isOpen ? (
+                <>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-sm text-foreground">
+                      {user.displayName || "User"}
+                    </span>
+                    <span className="truncate text-xs text-text-muted">
+                      {user.email}
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className={`size-4 shrink-0 text-text-muted transition-transform duration-200 ease-fluid ${
+                      menuOpen ? "rotate-180" : ""
+                    }`}
+                    strokeWidth={1.5}
                   />
-                </div>
-                {isOpen && (
-                  <>
-                    <div className="flex flex-col flex-1">
-                      <span className="text-sm font-semibold text-foreground">
-                        {user.displayName || "User"}
-                      </span>
-                      <span className="text-xs text-muted-foreground/70">
-                        {user.email}
-                      </span>
-                    </div>
-                    <ChevronDownIcon
-                      className={`w-4 h-4 text-muted-foreground transition-transform duration-200 ${
-                        showDropdown ? "rotate-180" : ""
-                      }`}
-                    />
-                  </>
-                )}
-              </div>
+                </>
+              ) : null}
+            </button>
 
-              {/* Dropdown Menu */}
-              {showDropdown && isOpen && (
-                <div className="absolute bottom-full left-0 right-0 mb-2 bg-popover border border-border rounded-xl shadow-2xl backdrop-blur-xl overflow-hidden">
-                  <div className="p-2 space-y-1">
-                    <button
-                      onClick={() => router.push("/dashboard/profile")}
-                      className="w-full flex items-center gap-3 px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 rounded-lg transition-colors duration-200"
-                    >
-                      <UserIcon className="w-4 h-4" />
-                      Profile Settings
-                    </button>
-                    <button
-                      onClick={toggleTheme}
-                      className="w-full flex items-center gap-3 px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 rounded-lg transition-colors duration-200"
-                    >
-                      {theme === "light" ? (
-                        <>
-                          <MoonIcon className="w-4 h-4" />
-                          Dark Mode
-                        </>
-                      ) : (
-                        <>
-                          <SunIcon className="w-4 h-4" />
-                          Light Mode
-                        </>
-                      )}
-                    </button>
-                    <div className="border-t border-border my-1" />
-                    <button
-                      onClick={handleSignOut}
-                      className="w-full flex items-center gap-3 px-3 py-2 text-sm text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-lg transition-colors duration-200"
-                    >
-                      <LogOutIcon className="w-4 h-4" />
-                      Sign Out
-                    </button>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </SidebarFooter>
+            {menuMounted && isOpen ? (
+              <div
+                role="menu"
+                style={{ "--enter-y": "8px" }}
+                className={`material-popover absolute bottom-full left-0 right-0 z-20 mb-2 rounded-lg border border-border p-1 origin-bottom ${
+                  menuClosing ? "materialize-out" : "materialize"
+                }`}
+              >
+                <button
+                  role="menuitem"
+                  type="button"
+                  onClick={() => {
+                    hideMenu();
+                    router.push("/dashboard/profile");
+                  }}
+                  className={menuItem}
+                >
+                  <User className="size-4" strokeWidth={1.5} />
+                  Profile
+                </button>
+                <button
+                  role="menuitem"
+                  type="button"
+                  onClick={toggle}
+                  className={menuItem}
+                >
+                  {theme === "light" ? (
+                    <Moon className="size-4" strokeWidth={1.5} />
+                  ) : (
+                    <Sun className="size-4" strokeWidth={1.5} />
+                  )}
+                  {theme === "light" ? "Dark mode" : "Light mode"}
+                </button>
+                <div className="my-1 h-px bg-border" />
+                <button
+                  role="menuitem"
+                  type="button"
+                  onClick={async () => {
+                    hideMenu();
+                    try {
+                      await signOut();
+                      router.push("/");
+                    } catch (error) {
+                      // Signing out twice, or with a dead session, lands the same place
+                    }
+                  }}
+                  className={`${menuItem} text-destructive hover:text-destructive`}
+                >
+                  <LogOut className="size-4" strokeWidth={1.5} />
+                  Sign out
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </SidebarFooter>
+      ) : null}
     </Sidebar>
   );
 }

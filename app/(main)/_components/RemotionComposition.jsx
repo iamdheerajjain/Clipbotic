@@ -1,4 +1,3 @@
-import { Captions } from "lucide-react";
 import React, { useEffect, useMemo, useCallback, useState } from "react";
 import {
   AbsoluteFill,
@@ -9,7 +8,6 @@ import {
   interpolate,
   useCurrentFrame,
   spring,
-  useSpring,
 } from "remotion";
 
 // Caption styles mapping - same as in Preview component
@@ -91,6 +89,20 @@ const captionStyles = {
   },
 };
 
+const AUDIO_EXTENSIONS = [".mp3", ".wav", ".ogg", ".m4a", ".aac", ".webm"];
+
+/** Only hand a URL to <Audio> if it looks like audio, so the frame stays clean. */
+const hasPlayableAudio = (videoData) => {
+  const audioURL = videoData?.audioURL || videoData?.audio_url;
+  if (!audioURL) return false;
+  try {
+    const { pathname } = new URL(audioURL);
+    return AUDIO_EXTENSIONS.some((ext) => pathname.toLowerCase().includes(ext));
+  } catch (error) {
+    return false;
+  }
+};
+
 // Preload images for better performance
 const preloadImages = (imageUrls) => {
   if (!Array.isArray(imageUrls)) return;
@@ -107,42 +119,20 @@ function RemotionComposition({ videoData, setDurationFrame }) {
   const { durationInFrames, fps } = useVideoConfig();
   const frame = useCurrentFrame();
   const [imageErrors, setImageErrors] = useState(new Set());
-  const [imagesLoaded, setImagesLoaded] = useState(false);
 
-  // Debug logging
-  console.log("RemotionComposition received videoData:", {
-    hasVideoData: !!videoData,
-    hasAudioURL: !!videoData?.audioURL,
-    hasAudio_url: !!videoData?.audio_url,
-    audioURL: videoData?.audioURL,
-    audio_url: videoData?.audio_url,
-    imagesType: typeof videoData?.images,
-    imagesLength: Array.isArray(videoData?.images)
-      ? videoData.images.length
-      : "not array",
-    hasCaptionJson: !!videoData?.captionJson,
-    hasCaption_json: !!videoData?.caption_json,
-    captionJson: videoData?.captionJson,
-    caption_json: videoData?.caption_json,
-    captionStyle: videoData?.caption?.style,
-    script: videoData?.script?.substring(0, 100) + "...",
-    scriptLength: videoData?.script?.length || 0,
-  });
+  // This component re-renders once per frame (30/s), so nothing here may do
+  // per-frame work beyond the frame math itself: no logging, no allocations.
 
   // Parse captions properly - memoized for performance
   const captions = useMemo(() => {
     const captionData = videoData?.captionJson || videoData?.caption_json;
-    if (!captionData) {
-      console.log("No caption data found");
-      return [];
-    }
+    if (!captionData) return [];
     try {
       return typeof captionData === "string"
         ? JSON.parse(captionData)
         : captionData;
     } catch (error) {
-      console.error("Failed to parse captions:", error);
-      console.error("Caption data:", captionData);
+      console.error("Failed to parse captions:", error, captionData);
       return [];
     }
   }, [videoData?.captionJson, videoData?.caption_json]);
@@ -175,10 +165,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
   // Optimized image processing
   const images = useMemo(() => {
     const raw = videoData?.images;
-    if (!raw) {
-      console.log("No images data found");
-      return [];
-    }
+    if (!raw) return [];
 
     try {
       let processedImages;
@@ -189,11 +176,8 @@ function RemotionComposition({ videoData, setDurationFrame }) {
       } else if (typeof raw === "string") {
         processedImages = JSON.parse(raw);
       } else {
-        console.log("Unknown images format:", typeof raw);
         return [];
       }
-
-      console.log("Raw processed images:", processedImages);
 
       // Extract URLs from the processed data
       let imageUrls = [];
@@ -205,7 +189,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
           typeof processedImages[0] === "string"
         ) {
           imageUrls = processedImages.filter(
-            (url) => url && url.startsWith("http")
+            (url) => url && url.startsWith("http"),
           );
         }
         // If it's an array of objects with image URLs
@@ -226,7 +210,6 @@ function RemotionComposition({ videoData, setDurationFrame }) {
         }
       }
 
-      console.log("Final image URLs:", imageUrls);
       return imageUrls;
     } catch (error) {
       console.error("Error processing images:", error);
@@ -238,9 +221,6 @@ function RemotionComposition({ videoData, setDurationFrame }) {
   useEffect(() => {
     if (images.length > 0) {
       preloadImages(images);
-      // Set a timeout to mark images as loaded
-      const timer = setTimeout(() => setImagesLoaded(true), 1000);
-      return () => clearTimeout(timer);
     }
   }, [images]);
 
@@ -264,7 +244,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
         {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
-        }
+        },
       );
 
       // Dynamic panning based on image index
@@ -275,7 +255,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
         {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
-        }
+        },
       );
 
       const panY = interpolate(
@@ -285,7 +265,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
         {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
-        }
+        },
       );
 
       // Premium fade with sophisticated timing
@@ -296,7 +276,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
         {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
-        }
+        },
       );
 
       const fadeOut = interpolate(
@@ -306,7 +286,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
         {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
-        }
+        },
       );
 
       // Morphing effect - subtle shape transformation
@@ -317,7 +297,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
         {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
-        }
+        },
       );
 
       // Cinematic blur with depth of field
@@ -328,7 +308,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
         {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
-        }
+        },
       );
 
       // Subtle rotation for organic movement
@@ -339,7 +319,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
         {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
-        }
+        },
       );
 
       // Dynamic brightness adjustment
@@ -350,7 +330,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
         {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
-        }
+        },
       );
 
       // Contrast enhancement
@@ -361,7 +341,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
         {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
-        }
+        },
       );
 
       return {
@@ -375,7 +355,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
         contrast,
       };
     },
-    [frame]
+    [frame],
   );
 
   // Enhanced caption animation with parallax effect
@@ -402,7 +382,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
       {
         extrapolateLeft: "clamp",
         extrapolateRight: "clamp",
-      }
+      },
     );
 
     return {
@@ -447,7 +427,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
       {
         extrapolateLeft: "clamp",
         extrapolateRight: "clamp",
-      }
+      },
     );
 
     const hue2 = interpolate(
@@ -457,7 +437,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
       {
         extrapolateLeft: "clamp",
         extrapolateRight: "clamp",
-      }
+      },
     );
 
     // Dynamic saturation and lightness
@@ -479,7 +459,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
       {
         extrapolateLeft: "clamp",
         extrapolateRight: "clamp",
-      }
+      },
     );
 
     // Dynamic gradient angle
@@ -492,21 +472,21 @@ function RemotionComposition({ videoData, setDurationFrame }) {
     const primaryGradient = `linear-gradient(${gradientAngle}deg, 
       hsla(${hue1}, ${saturation}%, ${lightness}%, ${atmosphericOpacity}), 
       hsla(${hue2}, ${saturation}%, ${lightness + 5}%, ${
-      atmosphericOpacity * 0.7
-    })
+        atmosphericOpacity * 0.7
+      })
     )`;
 
     const secondaryGradient = `radial-gradient(circle at 30% 70%, 
       hsla(${hue1 + 30}, ${saturation + 10}%, ${lightness + 10}%, ${
-      atmosphericOpacity * 0.5
-    }), 
+        atmosphericOpacity * 0.5
+      }), 
       transparent 60%
     )`;
 
     const tertiaryGradient = `radial-gradient(circle at 70% 30%, 
       hsla(${hue2 - 30}, ${saturation + 15}%, ${lightness + 15}%, ${
-      atmosphericOpacity * 0.3
-    }), 
+        atmosphericOpacity * 0.3
+      }), 
       transparent 50%
     )`;
 
@@ -528,7 +508,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
       {
         extrapolateLeft: "clamp",
         extrapolateRight: "clamp",
-      }
+      },
     );
 
     // Dynamic scale with breathing effect
@@ -539,7 +519,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
       {
         extrapolateLeft: "clamp",
         extrapolateRight: "clamp",
-      }
+      },
     );
 
     // Sophisticated fade with multiple stages
@@ -550,7 +530,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
       {
         extrapolateLeft: "clamp",
         extrapolateRight: "clamp",
-      }
+      },
     );
 
     // Subtle rotation for organic feel
@@ -561,7 +541,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
       {
         extrapolateLeft: "clamp",
         extrapolateRight: "clamp",
-      }
+      },
     );
 
     // Dynamic shadow for depth
@@ -615,27 +595,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
   }
 
   // Validate audio URL before using it
-  const isValidAudioURL = useMemo(() => {
-    const audioURL = videoData?.audioURL || videoData?.audio_url;
-    if (!audioURL) {
-      console.log("No audio URL found");
-      return false;
-    }
-    try {
-      const url = new URL(audioURL);
-      const audioExtensions = [".mp3", ".wav", ".ogg", ".m4a", ".aac", ".webm"];
-      const isValid = audioExtensions.some((ext) =>
-        url.pathname.toLowerCase().includes(ext)
-      );
-      console.log(
-        `Audio URL validation: ${audioURL} -> ${isValid ? "valid" : "invalid"}`
-      );
-      return isValid;
-    } catch (error) {
-      console.warn("Invalid audio URL:", audioURL);
-      return false;
-    }
-  }, [videoData?.audioURL, videoData?.audio_url]);
+  const isValidAudioURL = hasPlayableAudio(videoData);
 
   return (
     <AbsoluteFill style={getPremiumBackgroundAnimation()}>
@@ -648,7 +608,7 @@ function RemotionComposition({ videoData, setDurationFrame }) {
             console.error("Audio loading error in Remotion:", error);
             console.error(
               "Audio URL:",
-              videoData.audioURL || videoData.audio_url
+              videoData.audioURL || videoData.audio_url,
             );
           }}
         />
@@ -815,4 +775,6 @@ function RemotionComposition({ videoData, setDurationFrame }) {
   );
 }
 
-export default RemotionComposition;
+// Memoized: the player re-renders this on every frame, so prop-level changes
+// from the surrounding page must not add a single extra render of the tree.
+export default React.memo(RemotionComposition);

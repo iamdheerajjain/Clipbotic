@@ -1,47 +1,54 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
-export function useKeyboardShortcuts({
-  onGenerateVideo,
-  onSave,
-  onUndo,
-  onRedo,
-}) {
+export function useKeyboardShortcuts(handlers) {
+  // Held in a ref so the keydown listener is attached once instead of being
+  // torn down and rebuilt on every render, while still calling the newest
+  // version of each handler.
+  const handlersRef = useRef(handlers);
+
+  useEffect(() => {
+    handlersRef.current = handlers;
+  }, [handlers]);
+
   useEffect(() => {
     const handleKeyDown = (event) => {
-      // Ctrl/Cmd + Enter to generate video
-      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      const { onGenerateVideo, onSave, onUndo, onRedo } =
+        handlersRef.current || {};
+
+      // Shift changes the character in `key`, so compare the letter itself
+      const key = event.key?.toLowerCase();
+      const mod = event.ctrlKey || event.metaKey;
+      if (!mod) return;
+
+      // Only take the chord when something is listening for it — swallowing
+      // Ctrl+S with no handler breaks the browser's own save
+      if (key === "enter" && onGenerateVideo) {
         event.preventDefault();
-        onGenerateVideo?.();
+        onGenerateVideo();
+        return;
       }
 
-      // Ctrl/Cmd + S to save
-      if ((event.ctrlKey || event.metaKey) && event.key === "s") {
+      if (key === "s" && onSave) {
         event.preventDefault();
-        onSave?.();
+        onSave();
+        return;
       }
 
-      // Ctrl/Cmd + Z to undo
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        event.key === "z" &&
-        !event.shiftKey
-      ) {
+      if (key === "z" && !event.shiftKey && onUndo) {
         event.preventDefault();
-        onUndo?.();
+        onUndo();
+        return;
       }
 
-      // Ctrl/Cmd + Shift + Z or Ctrl/Cmd + Y to redo
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        ((event.shiftKey && event.key === "z") || event.key === "y")
-      ) {
+      if ((key === "z" && event.shiftKey) || key === "y") {
+        if (!onRedo) return;
         event.preventDefault();
-        onRedo?.();
+        onRedo();
       }
     };
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onGenerateVideo, onSave, onUndo, onRedo]);
+  }, []);
 }

@@ -1,6 +1,6 @@
 // Video generation service - broken down into focused functions
 import axios from "axios";
-import { createClient } from "@deepgram/sdk";
+import { DeepgramClient } from "@deepgram/sdk";
 import { generateScript } from "@/configs/AiModel";
 
 const BASE_URL = "https://aigurulab.tech";
@@ -124,16 +124,13 @@ export class CaptionService {
 
       console.log("Generating captions from audio URL:", audioURL);
 
-      const deepgram = createClient(process.env.DEEPGRAM_API_KEY);
-      const { result, error } = await deepgram.listen.prerecorded.transcribeUrl(
-        { url: audioURL },
-        { model: "nova-2" }
-      );
-
-      if (error) {
-        console.error("Deepgram error:", error);
-        throw new Error(`Caption generation failed: ${error.message}`);
-      }
+      const deepgram = new DeepgramClient({
+        apiKey: process.env.DEEPGRAM_API_KEY,
+      });
+      const result = await deepgram.listen.v1.media.transcribeUrl({
+        url: audioURL,
+        model: "nova-2",
+      });
 
       const words = result.results?.channels[0]?.alternatives[0]?.words;
       if (!words || words.length === 0) {

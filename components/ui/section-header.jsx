@@ -2,25 +2,33 @@
 import React from "react";
 import { cn } from "@/lib/utils";
 
-function SectionHeader({ title, subtitle, actions = null, className }) {
+function SectionHeader({ title, subtitle, meta, actions = null, className }) {
   return (
     <div
       className={cn(
-        "flex flex-col gap-2 md:flex-row md:items-end md:justify-between",
-        className
+        "flex flex-col gap-4 md:flex-row md:items-end md:justify-between",
+        className,
       )}
     >
-      <div>
-        <h2 className="text-2xl md:text-3xl font-semibold tracking-tight bg-clip-text text-transparent bg-[linear-gradient(135deg,var(--brand-from),var(--brand-to))]">
+      <div className="space-y-1">
+        {/* Large type wants tighter tracking; the scale is size-specific */}
+        <h1 className="text-[28px] leading-9 font-medium tracking-[-0.015em] text-foreground">
           {title}
-        </h2>
-        {subtitle && (
-          <p className="text-sm text-muted-foreground mt-1 max-w-2xl">
+        </h1>
+        {subtitle ? (
+          <p className="max-w-2xl text-sm leading-5 text-text-secondary">
             {subtitle}
           </p>
-        )}
+        ) : null}
+        {meta ? (
+          <p className="pt-1 font-mono text-xs tabular text-text-muted">
+            {meta}
+          </p>
+        ) : null}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions ? (
+        <div className="flex items-center gap-2">{actions}</div>
+      ) : null}
     </div>
   );
 }

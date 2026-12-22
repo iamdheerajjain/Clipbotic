@@ -1,77 +1,93 @@
 "use client";
-import React, { useState, useEffect, useCallback, useMemo } from "react";
-import RemotionPlayer from "../_components/RemotionPlayer";
-import VideoInfo from "../_components/VideoInfo";
+import React from "react";
+import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
-import { supabaseService } from "@/lib/supabase-service";
+import { ArrowLeft } from "lucide-react";
+import VideoInfo from "../_components/VideoInfo";
+import { useVideoById } from "@/hooks/use-supabase";
+import SectionHeader from "@/components/ui/section-header";
+import LoadingSpinner from "@/components/ui/LoadingSpinner";
+
+// The player pulls in the whole Remotion runtime. Loading it on demand keeps
+// that out of the route's first paint, so the title and info show immediately.
+const RemotionPlayer = dynamic(() => import("../_components/RemotionPlayer"), {
+  ssr: false,
+  loading: () => (
+    <div className="fade-in flex h-64 items-center justify-center gap-3 text-sm text-text-secondary">
+      <LoadingSpinner size="sm" className="text-primary" />
+      Starting the player
+    </div>
+  ),
+});
 
 function PlayVideoPage() {
   const { videoId } = useParams();
-  const [videoData, setVideoData] = useState();
-  const [loading, setLoading] = useState(true);
+  const { data: videoData, loading, error } = useVideoById(videoId);
 
-  const GetVideoDataById = useCallback(async () => {
-    try {
-      if (!videoId) {
-        console.error("No videoId provided");
-        setVideoData(null);
-        setLoading(false);
-        return;
-      }
-
-      const result = await supabaseService.getVideoById(videoId);
-      setVideoData(result);
-    } catch (error) {
-      console.error("GetVideoDataById error:", error);
-      setVideoData(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [videoId]);
-
-  useEffect(() => {
-    if (videoId) {
-      GetVideoDataById();
-    }
-  }, [videoId, GetVideoDataById]);
-
-  // Memoized loading state
-  const isLoading = useMemo(() => loading || !videoData, [loading, videoData]);
+  const isLoading = !!videoId && (loading || (!videoData && !error));
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-black flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-white mx-auto mb-4"></div>
-          <p className="text-white text-lg">Loading video...</p>
-        </div>
+      <div className="motion-enter flex h-64 items-center gap-3 text-sm text-text-secondary">
+        <LoadingSpinner size="sm" className="text-primary" />
+        Loading video
+      </div>
+    );
+  }
+
+  if (!videoData) {
+    return (
+      <div className="space-y-3">
+        <h1 className="text-[20px] leading-7 font-medium">
+          {error ? "This video could not be loaded" : "No video here"}
+        </h1>
+        <p className="text-sm leading-6 text-text-secondary">
+          {error
+            ? "Check that you are signed in to the account that made it, then reload."
+            : "Open a video from your list to play it."}
+        </p>
+        <Link
+          href="/dashboard/videos"
+          className="press group inline-flex h-8 items-center gap-2 rounded-md text-sm text-text-secondary hover:text-foreground"
+        >
+          <ArrowLeft
+            className="size-4 transition-transform duration-200 ease-fluid group-hover:-translate-x-0.5"
+            strokeWidth={1.5}
+          />
+          Back to videos
+        </Link>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-black">
-      {/* Header */}
-      <div className="border-b border-gray-800">
-        <div className="max-w-7xl mx-auto px-6 py-4">
-          <h1 className="text-2xl font-semibold text-white">Video Player</h1>
-        </div>
+    <div className="motion-enter space-y-6">
+      <div>
+        <Link
+          href="/dashboard/videos"
+          className="press group -ml-2 inline-flex h-8 items-center gap-2 rounded-md px-2 text-sm text-text-secondary hover:bg-surface-raised hover:text-foreground"
+        >
+          <ArrowLeft
+            className="size-4 transition-transform duration-200 ease-fluid group-hover:-translate-x-0.5"
+            strokeWidth={1.5}
+          />
+          Back to videos
+        </Link>
+        <SectionHeader
+          className="mt-2"
+          title={videoData.title || "Untitled"}
+          meta={`${videoData.video_style || "Style not set"} · 720 × 1280`}
+        />
       </div>
 
-      {/* Main Content */}
-      <div className="max-w-7xl mx-auto px-6 py-8">
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-12">
-          {/* Video Player */}
-          <div className="xl:col-span-2">
-            <div className="bg-white/5 rounded-xl border border-white/10 p-4">
-              <RemotionPlayer videoData={videoData} />
-            </div>
-          </div>
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="overflow-hidden rounded-lg border border-border bg-video-frame">
+          <RemotionPlayer videoData={videoData} />
+        </div>
 
-          {/* Video Info */}
-          <div className="xl:col-span-1">
-            <VideoInfo videoData={videoData} />
-          </div>
+        <div className="xl:sticky xl:top-6 xl:self-start">
+          <VideoInfo videoData={videoData} />
         </div>
       </div>
     </div>

@@ -4,7 +4,7 @@ import DashboardOverview from "./DashboardOverview";
 
 export default function Dashboard() {
   return (
-    <div className="p-6 animate-fade-in">
+    <div className="motion-enter">
       <DashboardOverview />
     </div>
   );

@@ -29,17 +29,20 @@ export default function Authentication({ children }) {
         onClick: handleSignIn,
         disabled: signingIn,
         children: signingIn ? (
-          <div className="flex items-center gap-2">
+          <>
             <LoadingSpinner size="sm" />
-            <span>Signing in...</span>
-          </div>
+            <span>Signing in</span>
+          </>
         ) : (
           children.props.children
         ),
       })}
 
       {error && (
-        <div className="absolute top-full left-0 right-0 mt-2 p-3 bg-destructive/10 border border-destructive/20 rounded-md text-destructive text-sm">
+        <div
+          role="alert"
+          className="pop-in absolute top-full left-0 right-0 mt-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
+        >
           {error}
         </div>
       )}

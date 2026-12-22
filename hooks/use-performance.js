@@ -1,221 +1,77 @@
-import { useEffect, useRef, useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
-// Performance monitoring hook
+const isDev = process.env.NODE_ENV === "development";
+
+/**
+ * Timing helpers for the paths that can actually drop a frame: a query, a
+ * deletion, a batch of list processing.
+ *
+ * The watchdog below is a dev-only diagnostic. A render gap past one frame is
+ * the number that matters for fluidity — anything above ~50ms is a visible
+ * hitch — so that is the only thing reported, and it never runs in production.
+ */
 export function usePerformance(componentName) {
-  const mountTime = useRef(performance.now());
-  const renderCount = useRef(0);
-  const lastRenderTime = useRef(performance.now());
+  const lastRender = useRef(0);
 
-  // Track render performance
+  // Runs after commit, so the clock is read outside of rendering. The first
+  // pass has no previous frame to compare against.
   useEffect(() => {
-    renderCount.current += 1;
+    if (!isDev) return;
     const now = performance.now();
-    const renderTime = now - lastRenderTime.current;
-    lastRenderTime.current = now;
+    const previous = lastRender.current;
+    lastRender.current = now;
+    if (!previous) return;
 
-    // Log performance metrics in development
-    if (process.env.NODE_ENV === "development") {
-      console.log(
-        `[${componentName}] Render #${
-          renderCount.current
-        } took ${renderTime.toFixed(2)}ms`
-      );
-    }
-
-    // Performance warning for slow renders
-    if (renderTime > 16) {
-      // 16ms = 60fps threshold
+    const gap = now - previous;
+    if (gap > 50) {
       console.warn(
-        `[${componentName}] Slow render detected: ${renderTime.toFixed(2)}ms`
+        `[${componentName}] ${gap.toFixed(0)}ms gap between renders`,
       );
     }
   });
 
-  // Track mount time
-  useEffect(() => {
-    const mountDuration = performance.now() - mountTime.current;
+  const report = useCallback(
+    (operationName, duration, failed) => {
+      if (isDev) {
+        console.log(
+          `[${componentName}] ${operationName} ${failed ? "failed after" : "in"} ${duration.toFixed(2)}ms`,
+        );
+      }
+      // A slow committed action is worth knowing about even in production
+      if (failed || duration > 800) {
+        console.warn(
+          `[${componentName}] ${operationName} took ${duration.toFixed(0)}ms`,
+        );
+      }
+    },
+    [componentName],
+  );
 
-    if (process.env.NODE_ENV === "development") {
-      console.log(
-        `[${componentName}] Mounted in ${mountDuration.toFixed(2)}ms`
-      );
-    }
-
-    // Performance warning for slow mounts
-    if (mountDuration > 100) {
-      console.warn(
-        `[${componentName}] Slow mount detected: ${mountDuration.toFixed(2)}ms`
-      );
-    }
-  }, [componentName]);
-
-  // Utility function to measure async operations
   const measureAsync = useCallback(
     async (operationName, asyncFn) => {
       const start = performance.now();
       try {
         const result = await asyncFn();
-        const duration = performance.now() - start;
-
-        if (process.env.NODE_ENV === "development") {
-          console.log(
-            `[${componentName}] ${operationName} completed in ${duration.toFixed(
-              2
-            )}ms`
-          );
-        }
-
+        report(operationName, performance.now() - start, false);
         return result;
       } catch (error) {
-        const duration = performance.now() - start;
-        console.error(
-          `[${componentName}] ${operationName} failed after ${duration.toFixed(
-            2
-          )}ms:`,
-          error
-        );
+        report(operationName, performance.now() - start, true);
+        console.error(`[${componentName}] ${operationName} failed:`, error);
         throw error;
       }
     },
-    [componentName]
+    [report, componentName],
   );
 
-  // Utility function to measure sync operations
   const measureSync = useCallback(
     (operationName, syncFn) => {
       const start = performance.now();
-      try {
-        const result = syncFn();
-        const duration = performance.now() - start;
-
-        if (process.env.NODE_ENV === "development") {
-          console.log(
-            `[${componentName}] ${operationName} completed in ${duration.toFixed(
-              2
-            )}ms`
-          );
-        }
-
-        return result;
-      } catch (error) {
-        const duration = performance.now() - start;
-        console.error(
-          `[${componentName}] ${operationName} failed after ${duration.toFixed(
-            2
-          )}ms:`,
-          error
-        );
-        throw error;
-      }
+      const result = syncFn();
+      report(operationName, performance.now() - start, false);
+      return result;
     },
-    [componentName]
+    [report],
   );
 
-  return {
-    renderCount: renderCount.current,
-    measureAsync,
-    measureSync,
-    getMountTime: () => performance.now() - mountTime.current,
-  };
-}
-
-// Hook for measuring page navigation performance
-export function useNavigationPerformance() {
-  const navigationStart = useRef(performance.now());
-  const navigationType = useRef("");
-
-  useEffect(() => {
-    // Track navigation start
-    const handleNavigationStart = () => {
-      navigationStart.current = performance.now();
-      navigationType.current = "navigation";
-    };
-
-    // Track navigation end
-    const handleNavigationEnd = () => {
-      const duration = performance.now() - navigationStart.current;
-
-      if (process.env.NODE_ENV === "development") {
-        console.log(`Navigation completed in ${duration.toFixed(2)}ms`);
-      }
-
-      // Performance warning for slow navigation
-      if (duration > 1000) {
-        console.warn(`Slow navigation detected: ${duration.toFixed(2)}ms`);
-      }
-    };
-
-    // Listen for navigation events
-    window.addEventListener("beforeunload", handleNavigationStart);
-    window.addEventListener("load", handleNavigationEnd);
-
-    return () => {
-      window.removeEventListener("beforeunload", handleNavigationStart);
-      window.removeEventListener("load", handleNavigationEnd);
-    };
-  }, []);
-
-  return {
-    getNavigationTime: () => performance.now() - navigationStart.current,
-    navigationType: navigationType.current,
-  };
-}
-
-// Hook for measuring API call performance
-export function useAPIPerformance() {
-  const apiCallTimes = useRef(new Map());
-
-  const measureAPI = useCallback(async (apiName, apiCall) => {
-    const start = performance.now();
-    try {
-      const result = await apiCall();
-      const duration = performance.now() - start;
-
-      // Store timing data
-      if (!apiCallTimes.current.has(apiName)) {
-        apiCallTimes.current.set(apiName, []);
-      }
-      apiCallTimes.current.get(apiName).push(duration);
-
-      if (process.env.NODE_ENV === "development") {
-        console.log(`[API] ${apiName} completed in ${duration.toFixed(2)}ms`);
-      }
-
-      return result;
-    } catch (error) {
-      const duration = performance.now() - start;
-      console.error(
-        `[API] ${apiName} failed after ${duration.toFixed(2)}ms:`,
-        error
-      );
-      throw error;
-    }
-  }, []);
-
-  const getAPIAverageTime = useCallback((apiName) => {
-    const times = apiCallTimes.current.get(apiName);
-    if (!times || times.length === 0) return 0;
-
-    const sum = times.reduce((acc, time) => acc + time, 0);
-    return sum / times.length;
-  }, []);
-
-  const getAPIStats = useCallback(() => {
-    const stats = {};
-    for (const [apiName, times] of apiCallTimes.current) {
-      if (times.length > 0) {
-        const avg = times.reduce((acc, time) => acc + time, 0) / times.length;
-        const min = Math.min(...times);
-        const max = Math.max(...times);
-        stats[apiName] = { avg, min, max, count: times.length };
-      }
-    }
-    return stats;
-  }, []);
-
-  return {
-    measureAPI,
-    getAPIAverageTime,
-    getAPIStats,
-  };
+  return { measureAsync, measureSync };
 }

@@ -1,35 +1,20 @@
+// Sends an Inngest event using a secret key: server runtime only
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
 import { NextResponse } from "next/server";
+
 import { inngest } from "@/inngest/client";
-import { validators, validateSchema } from "@/lib/validation";
+import { BODY_LIMITS, withApi } from "@/lib/security";
+import { validateSchema, validators } from "@/lib/validation";
+import { ServiceUnavailableError, ValidationError } from "@/lib/error-handler";
 
-// Rate limiting configuration
-const RATE_LIMIT_WINDOW = 60 * 1000; // 1 minute
-const MAX_REQUESTS = 3; // Max 3 video generation requests per minute
-
-// Simple in-memory rate limiting (use Redis in production)
-const rateLimitMap = new Map();
-
-function checkRateLimit(identifier) {
-  const now = Date.now();
-  const windowStart = now - RATE_LIMIT_WINDOW;
-
-  if (!rateLimitMap.has(identifier)) {
-    rateLimitMap.set(identifier, []);
-  }
-
-  const requests = rateLimitMap.get(identifier);
-  const validRequests = requests.filter((time) => time > windowStart);
-
-  if (validRequests.length >= MAX_REQUESTS) {
-    return false;
-  }
-
-  validRequests.push(now);
-  rateLimitMap.set(identifier, validRequests);
-  return true;
-}
-
-// Video generation schema validation - FIXED to match frontend data
+/**
+ * Only the fields listed here are forwarded to the worker; anything else in the
+ * body is dropped. Identity is not part of the schema at all — it comes from the
+ * verified session, which closes the hole where a client could post somebody
+ * else's `userId`/`userEmail` and have a video recorded against them.
+ */
 const videoGenerationSchema = {
   title: (value) =>
     validators.string(value, "title", { required: true, maxLength: 200 }),
@@ -45,83 +30,70 @@ const videoGenerationSchema = {
     validators.object(value, "caption", {
       style: (v) => validators.string(v, "caption.style", { maxLength: 100 }),
     }),
-  // These fields are optional and may not be in the exact format expected
-  videoRecordId: (value) => {
-    if (!value) return undefined; // Make it optional
-    // Accept both string IDs and other formats
-    return validators.string(value, "videoRecordId", { maxLength: 100 });
-  },
-  userId: (value) => {
-    if (!value) return undefined; // Make it optional
-    // Accept both string IDs and other formats
-    return validators.string(value, "userId", { maxLength: 100 });
-  },
-  userEmail: (value) => {
-    if (!value) return undefined; // Make it optional
-    // Accept email or any string identifier
-    return validators.string(value, "userEmail", { maxLength: 254 });
-  },
+  videoRecordId: (value) => validators.uid(value, "videoRecordId"),
 };
 
-export async function POST(req) {
-  try {
-    // Get client IP for rate limiting
-    const forwarded = req.headers.get("x-forwarded-for");
-    const ip = forwarded ? forwarded.split(",")[0] : "unknown";
-
-    // Check rate limit
-    if (!checkRateLimit(ip)) {
-      return NextResponse.json(
-        { error: "Rate limit exceeded. Please try again later." },
-        { status: 429 }
-      );
-    }
-
-    const formData = await req.json();
-
-    console.log("Raw form data received:", formData);
-
-    // Validate input data with more flexible validation
-    let validatedData;
-    try {
-      validatedData = validateSchema(formData, videoGenerationSchema);
-      console.log("Validation passed:", validatedData);
-    } catch (validationError) {
-      console.error("Validation failed:", validationError.message);
-      return NextResponse.json(
-        {
-          error: "Invalid input data",
-          details: validationError.message,
-          receivedData: Object.keys(formData),
-        },
-        { status: 400 }
-      );
-    }
-
-    console.log("Received validated video generation request:", {
-      title: validatedData.title,
-      topic: validatedData.topic,
-      videoStyle: validatedData.videoStyle,
-      voice: validatedData.voice,
-      videoRecordId: validatedData.videoRecordId,
-      scriptLength: validatedData.script.length,
+// A script plus a caption object is nowhere near 32 kB of legitimate input
+export const POST = withApi(
+  {
+    auth: "required",
+    permission: "video:create",
+    body: BODY_LIMITS.small,
+    methods: ["POST"],
+  },
+  async (req, { body, session }) => {
+    const validatedData = validateSchema(body, videoGenerationSchema, {
+      // Non-strict: unknown keys are dropped instead of rejected, so an older or
+      // richer client keeps working and still cannot reach the worker.
+      strict: false,
     });
 
-    // Send to Inngest for processing
+    for (const required of [
+      "title",
+      "topic",
+      "script",
+      "videoStyle",
+      "voice",
+    ]) {
+      if (!validatedData[required]) {
+        throw new ValidationError(`${required} is required`, required);
+      }
+    }
+
+    if (!validatedData.videoRecordId) {
+      // Without the row id the worker cannot write results back, and accepting the
+      // request would burn audio/image credits on a job that can never finish
+      throw new ServiceUnavailableError(
+        "The video record is missing, start again",
+      );
+    }
+
     const result = await inngest.send({
       name: "generate-video-data",
       data: {
         ...validatedData,
+        // Server-derived identity, always wins over anything in the body
+        userId: session.userId,
+        userEmail: session.email,
         timestamp: new Date().toISOString(),
       },
     });
 
-    console.log("Inngest event sent:", result);
+    const eventId = result?.ids?.[0];
+    if (!eventId) {
+      console.error("Inngest accepted the event without an id:", result);
+      throw new ServiceUnavailableError("The render could not be queued");
+    }
+
+    console.log("Video generation queued", {
+      userId: session.userId,
+      videoRecordId: validatedData.videoRecordId,
+    });
 
     return NextResponse.json({
       success: true,
       message: "Video generation request sent successfully",
-      eventId: result.ids[0],
+      eventId,
       data: {
         title: validatedData.title,
         topic: validatedData.topic,
@@ -129,19 +101,5 @@ export async function POST(req) {
         status: "processing",
       },
     });
-  } catch (error) {
-    console.error("Error in generate-video-data:", error);
-
-    if (error.message.includes("Validation failed")) {
-      return NextResponse.json(
-        { error: "Invalid input data", details: error.message },
-        { status: 400 }
-      );
-    }
-
-    return NextResponse.json(
-      { error: "Failed to process video generation request" },
-      { status: 500 }
-    );
-  }
-}
+  },
+);

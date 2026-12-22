@@ -1,8 +1,16 @@
 "use client";
-import React, { useEffect, useState, useMemo, useCallback } from "react";
+import React, {
+  useState,
+  useMemo,
+  useCallback,
+  useDeferredValue,
+  useTransition,
+} from "react";
 import Link from "next/link";
 import { useSupabaseQuery, useSupabaseMutation } from "@/hooks/use-supabase";
 import { usePerformance } from "@/hooks/use-performance";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useInfiniteLoader } from "@/hooks/use-infinite-loader";
 import { supabaseService } from "@/lib/supabase-service";
 import { useAuthContext } from "@/app/providers";
 import {
@@ -15,187 +23,88 @@ import {
 import { Button } from "@/components/ui/button";
 import SectionHeader from "@/components/ui/section-header";
 import Badge from "@/components/ui/badge";
-import {
-  Play,
-  Trash2,
-  Clock,
-  User,
-  AlertTriangle,
-  Search,
-  Filter,
-} from "lucide-react";
+import { Play, Trash2, AlertTriangle, Search } from "lucide-react";
 import LoadingSpinner from "@/components/ui/LoadingSpinner";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { useToast } from "@/components/ui/toast";
+import ConfirmDialog, {
+  useConfirmDialog,
+} from "@/components/ui/confirm-dialog";
+import { cn } from "@/lib/utils";
+import { formatDuration, videoFacts, videoStatus } from "@/lib/video-meta";
+import { VIDEO_STYLES } from "@/lib/creation-options";
+
+// Cards appear a page at a time; this is how many exist in the DOM at once.
+const PAGE_SIZE = 24;
 
 // Memoized Video Card Component
-const VideoCard = React.memo(({ video, onDeleteClick, isPlayable }) => {
-  const { measureSync } = usePerformance(`VideoCard-${video.id}`);
-
-  const thumb = useMemo(() => {
-    return measureSync("thumbnail-generation", () => {
-      try {
-        let imgs = video?.images;
-        if (!imgs) return null;
-        if (typeof imgs === "string") imgs = JSON.parse(imgs);
-        if (Array.isArray(imgs) && imgs.length > 0) {
-          if (typeof imgs[0] === "string") return imgs[0];
-          if (typeof imgs[0] === "object") {
-            return (
-              imgs[0]?.image ||
-              imgs[0]?.url ||
-              imgs[0]?.imageUrl ||
-              imgs[0]?.imageURL ||
-              null
-            );
-          }
-        }
-        return null;
-      } catch (e) {
-        return null;
-      }
-    });
-  }, [video.images, measureSync]);
-
-  const images = useMemo(() => {
-    return measureSync("images-parsing", () => {
-      try {
-        if (!video.images) return [];
-        if (Array.isArray(video.images)) return video.images;
-        if (typeof video.images === "string") return JSON.parse(video.images);
-        return [];
-      } catch (error) {
-        return [];
-      }
-    });
-  }, [video.images, measureSync]);
-
-  const duration = useMemo(() => {
-    return measureSync("duration-calculation", () => {
-      if (video.script) {
-        const wordCount = video.script.split(/\s+/).length;
-        const estimatedDurationSeconds = Math.max(10, wordCount / 2.5);
-        return Math.ceil(estimatedDurationSeconds);
-      }
-      if (video.caption_json) {
-        try {
-          const captions =
-            typeof video.caption_json === "string"
-              ? JSON.parse(video.caption_json)
-              : video.caption_json;
-          if (Array.isArray(captions) && captions.length > 0) {
-            const lastCaption = captions[captions.length - 1];
-            return Math.ceil(lastCaption.end || 0);
-          }
-        } catch (error) {
-          console.warn("Failed to parse captions for duration:", error);
-        }
-      }
-      if (images.length > 0) {
-        return images.length * 3;
-      }
-      return 10;
-    });
-  }, [video.script, video.caption_json, images, measureSync]);
-
-  const formatDuration = useCallback((seconds) => {
-    if (seconds < 60) return `${seconds}s`;
-    const minutes = Math.floor(seconds / 60);
-    const remainingSeconds = seconds % 60;
-    return `${minutes}m ${remainingSeconds}s`;
-  }, []);
-
-  const getStatusBadge = useMemo(() => {
-    return measureSync("status-badge-generation", () => {
-      const hasAudio = video.audio_url;
-      const hasCaptions = video.caption_json;
-      const hasImages = images.length > 0;
-
-      if (hasImages && (hasAudio || hasCaptions)) {
-        return <Badge variant="success">Ready</Badge>;
-      } else if (hasImages && !hasAudio && !hasCaptions) {
-        return <Badge variant="warning">Generating Audio</Badge>;
-      } else if (!hasImages) {
-        return <Badge variant="warning">Generating Images</Badge>;
-      }
-      return <Badge variant="warning">Processing</Badge>;
-    });
-  }, [images.length, video.audio_url, video.caption_json, measureSync]);
+const VideoCard = React.memo(({ video, onDeleteClick }) => {
+  // One cached read of the row instead of four separate derivations per render
+  const facts = videoFacts(video);
+  const status = videoStatus(video);
 
   return (
-    <Card className="overflow-hidden h-full flex flex-col">
-      {thumb ? (
-        <div className="relative w-full h-56 border-b border-border overflow-hidden flex-shrink-0">
+    <Card className="group/vid flex h-full flex-col overflow-hidden transition-transform duration-[280ms] ease-fluid hover:-translate-y-0.5">
+      {facts.thumbnail ? (
+        <div className="relative aspect-[9/16] w-full shrink-0 overflow-hidden border-b border-border bg-video-frame">
+          {/* Frames live on the image host, whose hosts are not known at build time */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={thumb}
+            src={facts.thumbnail}
             alt={video.title || "Video thumbnail"}
-            className="w-full h-full object-cover"
+            className="h-full w-full object-cover transition-transform duration-[400ms] ease-fluid group-hover/vid:scale-[1.03]"
             loading="lazy"
+            decoding="async"
+            fetchPriority="low"
           />
         </div>
       ) : (
-        <div className="relative w-full h-56 border-b border-border overflow-hidden flex-shrink-0 bg-muted flex items-center justify-center">
-          <div className="text-center text-muted-foreground">
-            <Play className="w-12 h-12 mx-auto mb-2 opacity-50" />
-            <p className="text-sm">No Preview</p>
-          </div>
+        <div className="relative flex aspect-[9/16] w-full shrink-0 items-end justify-center overflow-hidden border-b border-border bg-video-frame pb-6">
+          <span className="font-mono text-xs tabular text-text-muted">
+            no frame yet
+          </span>
         </div>
       )}
-      <CardHeader className="pb-2 flex-shrink-0">
+      <CardHeader className="flex-none gap-1 p-4">
         <div className="flex items-start justify-between gap-3">
-          <div className="flex-1 min-w-0">
-            <CardTitle className="text-sm line-clamp-2">
-              {video.title || "Untitled Video"}
+          <div className="min-w-0 flex-1">
+            <CardTitle className="line-clamp-2 text-sm">
+              {video.title || "Untitled video"}
             </CardTitle>
             <CardDescription className="line-clamp-1 text-xs">
               {video.topic}
             </CardDescription>
           </div>
-          {getStatusBadge}
+          <Badge variant={status.tone}>{status.label}</Badge>
         </div>
       </CardHeader>
 
-      <CardContent className="space-y-2.5 flex-1 flex flex-col justify-end">
-        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-          <div className="inline-flex items-center gap-2">
-            <Clock className="w-4 h-4" />
-            <span>{formatDuration(duration)}</span>
-          </div>
-          <div className="truncate">
-            <span className="opacity-70">Style:</span>{" "}
-            {video.video_style || "Unknown"}
-          </div>
-        </div>
+      <CardContent className="flex flex-1 flex-col justify-end gap-3 px-4 pb-4">
+        <p className="font-mono text-xs tabular text-text-muted">
+          {formatDuration(facts.duration)} · {facts.style}
+        </p>
 
-        <div className="flex gap-2 pt-1">
-          {isPlayable ? (
-            <>
-              <Button size="sm" className="flex-1" asChild>
-                <Link href={`/dashboard/videos/play/${video.id}`}>
-                  <Play className="w-4 h-4 mr-2" />
-                  Play
-                </Link>
-              </Button>
-              <Button
-                size="sm"
-                variant="destructive"
-                className="flex-1"
-                onClick={() => onDeleteClick(video)}
-              >
-                <Trash2 className="w-4 h-4 mr-2" />
-                Delete
-              </Button>
-            </>
-          ) : (
-            <Button
-              size="sm"
-              variant="destructive"
-              className="w-full"
-              onClick={() => onDeleteClick(video)}
-            >
-              <Trash2 className="w-4 h-4 mr-2" />
-              Delete
+        <div className="flex gap-2">
+          {facts.ready ? (
+            <Button size="sm" variant="outline" className="flex-1" asChild>
+              <Link href={`/dashboard/videos/play/${video.id}`}>
+                <Play className="size-4" strokeWidth={1.5} />
+                Play
+              </Link>
             </Button>
-          )}
+          ) : null}
+          <button
+            type="button"
+            onClick={() => onDeleteClick(video)}
+            aria-label={`Delete ${video.title || "video"}`}
+            className={cn(
+              "press hit-pad flex size-8 shrink-0 items-center justify-center rounded-md text-text-muted",
+              "hover:bg-destructive/10 hover:text-destructive",
+            )}
+          >
+            <Trash2 className="size-4" strokeWidth={1.5} />
+          </button>
         </div>
       </CardContent>
     </Card>
@@ -205,14 +114,28 @@ const VideoCard = React.memo(({ video, onDeleteClick, isPlayable }) => {
 VideoCard.displayName = "VideoCard";
 
 function VideosPage() {
-  const { measureAsync, measureSync } = usePerformance("VideosPage");
+  const { measureAsync } = usePerformance("VideosPage");
   const { user } = useAuthContext();
-  const [userVideos, setUserVideos] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const { addToast } = useToast();
+  const deleteDialog = useConfirmDialog();
+  const openDeleteDialog = deleteDialog.open;
+  const closeDeleteDialog = deleteDialog.close;
+  const [deleting, setDeleting] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [styleFilter, setStyleFilter] = useState("all");
+
+  // Two stages between typing and filtering. The debounce stops the filter
+  // running on every keystroke; the deferred value keeps the keystroke itself
+  // painting at full priority, so the field never stutters on a big library.
+  const settledSearch = useDebouncedValue(searchTerm, 200);
+  const deferredSearch = useDeferredValue(settledSearch);
+  const searchPending = deferredSearch !== settledSearch;
+
+  // Changing a dropdown is not urgent compared to what the user just tapped,
+  // so React may keep showing the old grid while it builds the new one.
+  const [isFiltering, startFilterTransition] = useTransition();
+  const gridStale = searchPending || isFiltering;
 
   // Get videos for the current user
   const {
@@ -225,7 +148,7 @@ function VideosPage() {
     {
       cacheTime: 2 * 60 * 1000, // 2 minutes
       staleTime: 1 * 60 * 1000, // 1 minute
-    }
+    },
   );
 
   // Delete mutation
@@ -237,104 +160,101 @@ function VideosPage() {
         // The query will automatically refetch, no need for page reload
       },
       onError: (error) => {
-        alert("Failed to delete video. Please try again.");
+        addToast("That video could not be deleted", "error");
       },
-    }
+    },
   );
 
-  // Memoized video processing
-  const processedVideos = useMemo(() => {
-    return measureSync("video-processing", () => {
-      if (!Array.isArray(videos)) return [];
-
-      return videos.map((video) => {
-        const images = Array.isArray(video.images)
-          ? video.images
-          : typeof video.images === "string"
-          ? JSON.parse(video.images)
-          : [];
-        const hasAudio = video.audio_url;
-        const hasCaptions = video.caption_json;
-        const hasImages = images.length > 0;
-        const isPlayable = hasImages && (hasAudio || hasCaptions);
-
-        return {
-          ...video,
-          isPlayable,
-          processedImages: images,
-        };
-      });
-    });
-  }, [videos, measureSync]);
-
-  // Filtered videos based on search and filters
+  // Filtered videos based on search and filters. Rows are read straight from
+  // the query result - the derived facts each filter needs are cached per row,
+  // so there is no point copying the whole list into new objects first.
   const filteredVideos = useMemo(() => {
-    return processedVideos.filter((video) => {
-      // Search filter
-      const matchesSearch =
-        searchTerm === "" ||
-        video.title?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        video.topic?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        video.script?.toLowerCase().includes(searchTerm.toLowerCase());
+    if (!Array.isArray(videos)) return [];
+    const term = deferredSearch.trim().toLowerCase();
+
+    return videos.filter((video) => {
+      const { ready, style } = videoFacts(video);
 
       // Status filter
-      const matchesStatus =
-        statusFilter === "all" ||
-        (statusFilter === "ready" && video.isPlayable) ||
-        (statusFilter === "processing" && !video.isPlayable);
+      if (statusFilter === "ready" && !ready) return false;
+      if (statusFilter === "processing" && ready) return false;
 
       // Style filter
-      const matchesStyle =
-        styleFilter === "all" || video.video_style === styleFilter;
+      if (styleFilter !== "all" && style !== styleFilter) return false;
 
-      return matchesSearch && matchesStatus && matchesStyle;
+      // Search filter
+      if (!term) return true;
+      return (
+        video.title?.toLowerCase().includes(term) ||
+        video.topic?.toLowerCase().includes(term) ||
+        video.script?.toLowerCase().includes(term)
+      );
     });
-  }, [processedVideos, searchTerm, statusFilter, styleFilter]);
+  }, [videos, deferredSearch, statusFilter, styleFilter]);
 
-  useEffect(() => {
-    if (videos !== undefined) {
-      setUserVideos(processedVideos);
-      setLoading(false);
-    }
-  }, [processedVideos]);
+  const librarySize = useMemo(
+    () => (Array.isArray(videos) ? videos.length : 0),
+    [videos],
+  );
 
-  const handleDeleteClick = useCallback((video) => {
-    setDeleteConfirm(video);
-  }, []);
+  // Pagination: only a page of cards is in the DOM until the sentinel scrolls in
+  const {
+    visible: visibleVideos,
+    hasMore,
+    loaded: loadedCount,
+    total: shownCount,
+    sentinelRef,
+  } = useInfiniteLoader(filteredVideos, { pageSize: PAGE_SIZE });
+
+  const handleDeleteClick = useCallback(
+    (video) => openDeleteDialog(video),
+    [openDeleteDialog],
+  );
+
+  const videoToDelete = deleteDialog.payload;
+  const mutateDelete = deleteVideo.mutate;
 
   const handleDeleteConfirm = useCallback(async () => {
-    if (!deleteConfirm || !user) return;
+    if (!videoToDelete || !user) return;
 
+    setDeleting(true);
     try {
       await measureAsync("video-deletion", () =>
-        deleteVideo.mutate({
-          videoId: deleteConfirm.id,
+        mutateDelete({
+          videoId: videoToDelete.id,
           userId: user._id || user.supabaseId,
-        })
+        }),
       );
-      setDeleteConfirm(null);
+      addToast("Video deleted", "success");
+      closeDeleteDialog();
     } catch (error) {
-      alert("Failed to delete video. Please try again.");
+      addToast("That video could not be deleted", "error");
+    } finally {
+      setDeleting(false);
     }
-  }, [deleteConfirm, user, deleteVideo, measureAsync]);
+  }, [
+    videoToDelete,
+    closeDeleteDialog,
+    user,
+    mutateDelete,
+    measureAsync,
+    addToast,
+  ]);
 
-  const handleDeleteCancel = useCallback(() => {
-    setDeleteConfirm(null);
-  }, []);
-
-  if (loading || videosLoading) {
+  if (videosLoading) {
     return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <LoadingSpinner size="xl" />
+      <div className="motion-enter flex min-h-[400px] items-center gap-3 text-sm text-text-secondary">
+        <LoadingSpinner className="text-primary" />
+        Loading videos
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div className="text-center py-8">
-        <h2 className="text-2xl font-bold mb-4">
-          Please log in to view your videos
+      <div className="py-8 text-center">
+        <h2 className="text-[20px] leading-7 font-medium">
+          Sign in to see your videos
         </h2>
       </div>
     );
@@ -342,149 +262,179 @@ function VideosPage() {
 
   if (error) {
     return (
-      <div className="text-center py-8">
-        <AlertTriangle className="h-8 w-8 text-red-500 mx-auto mb-2" />
-        <h2 className="text-2xl font-bold mb-4 text-red-500">
-          Error loading videos
-        </h2>
-        <p className="text-red-500 mb-4">{error.message}</p>
-        <Button onClick={() => window.location.reload()} variant="outline">
-          Try Again
-        </Button>
-      </div>
+      <Card className="p-6">
+        <div className="flex items-start gap-3">
+          <AlertTriangle
+            className="mt-0.5 size-4 shrink-0 text-warning"
+            strokeWidth={1.5}
+          />
+          <div>
+            <h2 className="text-[15px] font-medium leading-5">
+              Your videos could not be loaded
+            </h2>
+            <p className="mt-1 text-sm leading-6 text-text-secondary">
+              {error.message}
+            </p>
+            <Button
+              onClick={() => window.location.reload()}
+              variant="outline"
+              size="sm"
+              className="mt-4"
+            >
+              Try again
+            </Button>
+          </div>
+        </div>
+      </Card>
     );
   }
 
   return (
-    <div className="p-6">
+    <div>
       <SectionHeader
-        title="My Videos"
-        subtitle="Manage and view all your generated videos"
+        title="Videos"
+        subtitle="Every render you have started, newest first"
         actions={
-          <Button
-            className="bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-black font-semibold px-4 py-3 rounded-xl shadow-[0_8px_30px_rgba(124,58,237,0.3)] hover:shadow-[0_12px_40px_rgba(124,58,237,0.4)] transition-all duration-300"
-            asChild
-          >
-            <Link href="/dashboard/create">Create New Video</Link>
+          <Button asChild>
+            <Link href="/dashboard/create">New video</Link>
           </Button>
         }
       />
 
-      <div className="no-hover-glow">
+      <div className="mt-8">
         {/* Search and Filters */}
-        <div className="mt-8 mb-6 space-y-4">
-          <div className="flex flex-col lg:flex-row gap-4">
-            <div className="relative flex-1 min-w-0">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
-              <Input
-                placeholder="Search videos by title, topic, or script..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="pl-10"
-              />
-            </div>
-            <div className="flex gap-2 flex-shrink-0">
-              <select
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-text-muted"
+              strokeWidth={1.5}
+            />
+            <Input
+              type="search"
+              placeholder="Search title, topic or script"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="pl-9"
+            />
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <div className="w-[152px]">
+              <Select
+                aria-label="Status"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="px-3 py-2 border border-border rounded-lg bg-background text-foreground"
+                onChange={(e) =>
+                  startFilterTransition(() => setStatusFilter(e.target.value))
+                }
               >
-                <option value="all">All Status</option>
+                <option value="all">All status</option>
                 <option value="ready">Ready</option>
-                <option value="processing">Processing</option>
-              </select>
-              <select
+                <option value="processing">Rendering</option>
+              </Select>
+            </div>
+            <div className="w-[152px]">
+              <Select
+                aria-label="Visual style"
                 value={styleFilter}
-                onChange={(e) => setStyleFilter(e.target.value)}
-                className="px-3 py-2 border border-border rounded-lg bg-background text-foreground"
+                onChange={(e) =>
+                  startFilterTransition(() => setStyleFilter(e.target.value))
+                }
               >
-                <option value="all">All Styles</option>
-                <option value="Realistic">Realistic</option>
-                <option value="Cinematic">Cinematic</option>
-                <option value="Anime">Anime</option>
-                <option value="Watercolor">Watercolor</option>
-                <option value="Cyberpunk">Cyberpunk</option>
-                <option value="GTA">GTA</option>
-              </select>
+                <option value="all">All styles</option>
+                {VIDEO_STYLES.map((style) => (
+                  <option key={style.name} value={style.name}>
+                    {style.name}
+                  </option>
+                ))}
+              </Select>
             </div>
           </div>
-          {searchTerm || statusFilter !== "all" || styleFilter !== "all" ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Filter className="w-4 h-4" />
-              <span>
-                Showing {filteredVideos.length} of {userVideos.length} videos
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setSearchTerm("");
-                  setStatusFilter("all");
-                  setStyleFilter("all");
-                }}
-              >
-                Clear Filters
-              </Button>
-            </div>
-          ) : null}
         </div>
 
-        <div className="mt-8">
+        {searchTerm || statusFilter !== "all" || styleFilter !== "all" ? (
+          <div className="mt-3 flex items-center gap-3">
+            <p
+              className="font-mono text-xs tabular text-text-muted"
+              aria-live="polite"
+            >
+              {shownCount} of {librarySize} shown
+              {gridStale ? " …" : ""}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchTerm("");
+                startFilterTransition(() => {
+                  setStatusFilter("all");
+                  setStyleFilter("all");
+                });
+              }}
+              className="press rounded-sm text-xs text-text-secondary underline-offset-4 hover:text-foreground hover:underline"
+            >
+              Clear
+            </button>
+          </div>
+        ) : null}
+
+        <div className="mt-6">
           {filteredVideos.length === 0 ? (
-            <div className="text-center py-12">
-              <div className="mx-auto w-24 h-24 bg-secondary rounded-full flex items-center justify-center mb-4 border border-border">
-                <Play className="w-12 h-12 text-[--brand-from]" />
-              </div>
-              <h3 className="text-lg font-semibold mb-2">No videos yet</h3>
-              <p className="text-muted-foreground mb-4">
-                Create your first video to get started
+            <div className="motion-enter rounded-lg border border-dashed border-border p-8">
+              <p className="font-mono text-xs tabular text-text-muted">
+                0 videos
               </p>
-              <Button asChild>
-                <Link href="/dashboard/create">Create New Video</Link>
-              </Button>
+              <h3 className="mt-3 text-[15px] font-medium leading-5">
+                {librarySize === 0
+                  ? "Nothing rendered yet"
+                  : "No videos match this filter"}
+              </h3>
+              <p className="mt-1 max-w-[38rem] text-sm leading-6 text-text-secondary">
+                {librarySize === 0
+                  ? "Write a topic and two drafts come back before the render starts."
+                  : "Widen the status or style filter to see the rest of them."}
+              </p>
+              {librarySize === 0 ? (
+                <Button asChild size="sm" className="mt-4">
+                  <Link href="/dashboard/create">New video</Link>
+                </Button>
+              ) : null}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredVideos.map((video, index) => (
+            /* The grid keeps its size while a transition renders so cards do
+               not jump a frame early */
+            <div
+              className={`motion-enter grid grid-cols-2 gap-5 lg:grid-cols-3 2xl:grid-cols-4 transition-opacity duration-[160ms] ease-out-quart ${
+                gridStale ? "opacity-60" : "opacity-100"
+              }`}
+            >
+              {visibleVideos.map((video) => (
                 <div
                   key={video.id || `video-${video.title}`}
                   className="h-full"
                 >
-                  <VideoCard
-                    video={video}
-                    onDeleteClick={handleDeleteClick}
-                    isPlayable={video.isPlayable}
-                  />
+                  <VideoCard video={video} onDeleteClick={handleDeleteClick} />
                 </div>
               ))}
             </div>
           )}
-        </div>
 
-        {deleteConfirm && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
-            <div className="bg-card border border-border rounded-xl shadow-xl p-6 w-full max-w-md mx-4">
-              <div className="flex items-center gap-3 mb-3">
-                <AlertTriangle className="w-6 h-6 text-rose-400" />
-                <h3 className="text-lg font-semibold">Confirm Deletion</h3>
-              </div>
-              <p className="text-sm text-muted-foreground mb-5">
-                Are you sure you want to delete "
-                {deleteConfirm.title || "Untitled Video"}"? This action cannot
-                be undone.
-              </p>
-              <div className="flex justify-end gap-2">
-                <Button variant="outline" onClick={handleDeleteCancel}>
-                  Cancel
-                </Button>
-                <Button variant="destructive" onClick={handleDeleteConfirm}>
-                  Delete
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
+          {hasMore ? (
+            /* Sentinel a page away from the viewport, so the next page is
+               already there by the time the scroll reaches it */
+            <div
+              ref={sentinelRef}
+              className="flex h-12 items-center justify-center font-mono text-xs tabular text-text-muted"
+            >{`${loadedCount} of ${shownCount} cards`}</div>
+          ) : null}
+        </div>
       </div>
+
+      <ConfirmDialog
+        dialog={deleteDialog}
+        icon={<AlertTriangle className="size-4" strokeWidth={1.5} />}
+        title="Delete this video"
+        description={`\u201C${videoToDelete?.title || "Untitled video"}\u201D and its render are removed for good.`}
+        busy={deleting}
+        onConfirm={handleDeleteConfirm}
+      />
     </div>
   );
 }

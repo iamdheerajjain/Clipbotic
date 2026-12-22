@@ -1,158 +1,177 @@
 "use client";
-import React, { useState, useEffect, useRef } from "react";
+import React from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import Authentication from "@/components/Authentication";
+import Wordmark from "@/components/Wordmark";
 import { useAuthContext } from "@/app/providers";
-import { signOut } from "firebase/auth";
-import { auth } from "@/configs/firebaseconfig";
 import { useRouter } from "next/navigation";
-import {
-  ChevronDownIcon,
-  UserIcon,
-  LogOutIcon,
-  MoonIcon,
-  SunIcon,
-} from "lucide-react";
-import { useTheme } from "next-themes";
+import { User, LogOut, Moon, Sun, ChevronDown } from "lucide-react";
+import { useFluidMenu } from "@/hooks/use-fluid-menu";
+import { useScrolled } from "@/hooks/use-scrolled";
+import { useThemeToggle } from "@/hooks/use-theme-toggle";
+import { cn } from "@/lib/utils";
+
+const menuItem =
+  "press flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-text-secondary hover:bg-surface-raised hover:text-foreground";
+
+/** Both states stay mounted so the icon turns over instead of blinking. */
+function ThemeIcon({ dark }) {
+  return (
+    <span className="relative block size-4">
+      <Moon
+        className={cn(
+          "absolute inset-0 size-4 transition-[opacity,transform] duration-200 ease-fluid",
+          dark
+            ? "scale-75 opacity-0 -rotate-90"
+            : "scale-100 opacity-100 rotate-0",
+        )}
+        strokeWidth={1.5}
+      />
+      <Sun
+        className={cn(
+          "absolute inset-0 size-4 transition-[opacity,transform] duration-200 ease-fluid",
+          dark
+            ? "scale-100 opacity-100 rotate-0"
+            : "scale-75 opacity-0 rotate-90",
+        )}
+        strokeWidth={1.5}
+      />
+    </span>
+  );
+}
 
 export default function Header() {
-  const { user } = useAuthContext();
-  const [showDropdown, setShowDropdown] = useState(false);
+  const { user, signOut } = useAuthContext();
   const router = useRouter();
-  const dropdownRef = useRef(null);
-  const { theme, setTheme } = useTheme();
-
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-        setShowDropdown(false);
-      }
-    };
-
-    if (showDropdown) {
-      document.addEventListener("mousedown", handleClickOutside);
-    }
-
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [showDropdown]);
+  const {
+    isOpen,
+    closing,
+    mounted,
+    rootRef,
+    triggerRef,
+    toggle: toggleMenu,
+    hide,
+  } = useFluidMenu();
+  // Chrome earns its material and its edge only once content passes under it
+  const scrolled = useScrolled({ threshold: 4 });
+  const { theme, toggle } = useThemeToggle();
+  const dark = theme === "dark";
 
   const handleSignOut = async () => {
+    hide();
     try {
-      await signOut(auth);
+      // The auth context loads the firebase SDK on demand, so signing out does
+      // not pull the SDK into the header's bundle for visitors who never use it
+      await signOut();
       router.push("/");
     } catch (error) {
-      // Silent error handling for sign out
+      // Signing out twice lands in the same place
     }
-  };
-
-  const toggleTheme = () => {
-    setTheme(theme === "light" ? "dark" : "light");
   };
 
   return (
-    <header className="sticky top-0 z-50 p-4 flex items-center justify-between border-b border-border bg-background shadow-sm">
-      <div className="flex items-center gap-3">
-        <div className="relative">
-          <div className="absolute inset-0 rounded-2xl blur-xl bg-gradient-to-br from-purple-500/40 via-blue-500/40 to-purple-600/40 opacity-60" />
-          <div className="relative rounded-2xl p-[2px] bg-gradient-to-br from-purple-500/60 via-blue-500/60 to-purple-600/60">
-            <div className="rounded-2xl bg-background/80 p-2 backdrop-blur-sm">
-              <Image
-                src="/logo.svg"
-                alt="Video Gen Logo"
-                width={32}
-                height={32}
-                priority
-                className="drop-shadow-lg"
-              />
-            </div>
-          </div>
-        </div>
-        <h1 className="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-purple-400 via-blue-400 to-purple-500">
-          Clipbotic
-        </h1>
-      </div>
+    <header
+      className={cn(
+        "sticky top-0 z-40 material-chrome transition-[border-color,box-shadow] duration-200 ease-out-quart",
+        scrolled
+          ? "border-b border-border shadow-[0_1px_12px_rgba(31,28,24,0.06)]"
+          : "border-b border-transparent",
+      )}
+    >
+      <div className="mx-auto flex h-16 w-full max-w-[1440px] items-center justify-between px-6">
+        <Link href="/" aria-label="Clipbotic home">
+          <Wordmark />
+        </Link>
 
-      <nav>
-        {!user ? (
-          <Authentication>
-            <Button variant="default">Get Started</Button>
-          </Authentication>
-        ) : (
-          <div className="flex items-center gap-3">
-            <Link href="/dashboard">
-              <Button className="bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-black font-semibold py-2 px-4 rounded-xl shadow-[0_8px_30px_rgba(124,58,237,0.3)] hover:shadow-[0_12px_40px_rgba(124,58,237,0.4)] transition-all duration-300">
-                Dashboard
-              </Button>
-            </Link>
-            <div className="relative">
-              <div
-                className="cursor-pointer hover:opacity-90 transition-opacity duration-200"
-                onClick={() => setShowDropdown(!showDropdown)}
-              >
-                <div className="relative">
-                  <div className="absolute inset-0 blur-md rounded-full bg-gradient-to-br from-purple-500/40 to-blue-500/40 opacity-60" />
+        <nav className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={toggle}
+            aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
+          >
+            <ThemeIcon dark={dark} />
+          </Button>
+
+          {!user ? (
+            <Authentication>
+              <Button>Get started</Button>
+            </Authentication>
+          ) : (
+            <>
+              <Link href="/dashboard">
+                <Button variant="outline">Dashboard</Button>
+              </Link>
+              <div className="relative" ref={rootRef}>
+                <button
+                  ref={triggerRef}
+                  type="button"
+                  onClick={toggleMenu}
+                  aria-haspopup="menu"
+                  aria-expanded={isOpen}
+                  className="press flex h-8 items-center gap-1.5 rounded-md pl-1 pr-1.5 hover:bg-surface-raised"
+                >
                   <Image
                     src={user?.photoURL || "/default-avatar.png"}
-                    alt="User Profile"
-                    width={40}
-                    height={40}
-                    className="relative rounded-full border-2 border-border shadow-lg"
+                    alt=""
+                    width={28}
+                    height={28}
+                    className="size-7 rounded-full border border-border object-cover"
                     onError={(e) => {
-                      e.target.src = "/default-avatar.png";
+                      e.currentTarget.src = "/default-avatar.png";
                     }}
                   />
-                </div>
-              </div>
+                  <ChevronDown
+                    className={cn(
+                      "size-4 text-text-muted transition-transform duration-200 ease-fluid",
+                      isOpen && "rotate-180",
+                    )}
+                    strokeWidth={1.5}
+                  />
+                </button>
 
-              {/* Dropdown Menu */}
-              {showDropdown && (
-                <div
-                  ref={dropdownRef}
-                  className="absolute right-0 top-full mt-2 w-56 bg-popover border border-border rounded-xl shadow-2xl backdrop-blur-xl overflow-hidden z-50"
-                >
-                  <div className="p-2 space-y-1">
+                {mounted ? (
+                  <div
+                    role="menu"
+                    style={{ "--enter-y": "-6px" }}
+                    className={cn(
+                      "material-popover absolute end-0 top-full z-20 mt-2 w-56 origin-top-right rounded-lg border border-border p-1.5",
+                      closing ? "materialize-out" : "materialize",
+                    )}
+                  >
+                    <div className="flex h-9 items-center gap-2.5 border-b border-border px-2.5 pb-2">
+                      <span className="truncate text-sm text-foreground">
+                        {user.displayName || "User"}
+                      </span>
+                    </div>
                     <button
-                      onClick={() => router.push("/dashboard/profile")}
-                      className="w-full flex items-center gap-3 px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 rounded-lg transition-colors duration-200"
+                      role="menuitem"
+                      onClick={() => {
+                        hide();
+                        router.push("/dashboard/profile");
+                      }}
+                      className={menuItem}
                     >
-                      <UserIcon className="w-4 h-4" />
-                      Profile Settings
+                      <User className="size-4 shrink-0" strokeWidth={1.5} />
+                      Profile
                     </button>
                     <button
-                      onClick={toggleTheme}
-                      className="w-full flex items-center gap-3 px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 rounded-lg transition-colors duration-200"
-                    >
-                      {theme === "light" ? (
-                        <>
-                          <MoonIcon className="w-4 h-4" />
-                          Dark Mode
-                        </>
-                      ) : (
-                        <>
-                          <SunIcon className="w-4 h-4" />
-                          Light Mode
-                        </>
-                      )}
-                    </button>
-                    <div className="border-t border-border my-1" />
-                    <button
+                      role="menuitem"
                       onClick={handleSignOut}
-                      className="w-full flex items-center gap-3 px-3 py-2 text-sm text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-lg transition-colors duration-200"
+                      className={`${menuItem} text-destructive hover:text-destructive`}
                     >
-                      <LogOutIcon className="w-4 h-4" />
-                      Sign Out
+                      <LogOut className="size-4 shrink-0" strokeWidth={1.5} />
+                      Sign out
                     </button>
                   </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </nav>
+                ) : null}
+              </div>
+            </>
+          )}
+        </nav>
+      </div>
     </header>
   );
 }

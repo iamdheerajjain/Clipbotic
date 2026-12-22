@@ -1,5 +1,13 @@
+// Reads GEMINI_API_KEY and calls out to Google: server runtime only
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
 import { NextResponse } from "next/server";
+
 import { generateScript } from "@/configs/AiModel";
+import { BODY_LIMITS, withApi } from "@/lib/security";
+import { validators } from "@/lib/validation";
+import { ServiceUnavailableError, ValidationError } from "@/lib/error-handler";
 
 const SCRIPT_PROMPT = `Write two different engaging scripts for 30 seconds on Topic: {topic}
 Requirements:
@@ -20,143 +28,121 @@ Return the response in this exact JSON format:
   ]
 }`;
 
-export async function POST(req) {
+/**
+ * The topic is the only user-controlled text that reaches the model. Collapsing
+ * whitespace and refusing line breaks means it cannot close the instruction block
+ * and append its own, and the length cap keeps a prompt-cost DoS off the table.
+ */
+const TOPIC_MAX = 160;
+
+function prepareTopic(rawTopic) {
+  const topic = validators.string(rawTopic, "topic", {
+    required: true,
+    minLength: 2,
+    maxLength: TOPIC_MAX,
+  });
+
+  if (/[\r\n]/.test(topic)) {
+    throw new ValidationError("Topic must be a single line", "topic");
+  }
+
+  return topic.replace(/\s+/g, " ");
+}
+
+/** Strip markdown fences, then parse, tolerating prose around the JSON. */
+function parseModelJson(rawText) {
+  let cleaned = rawText.trim();
+
+  if (cleaned.startsWith("```json")) cleaned = cleaned.slice(7);
+  else if (cleaned.startsWith("```")) cleaned = cleaned.slice(3);
+
+  const fenceEnd = cleaned.lastIndexOf("```");
+  if (fenceEnd >= 0) cleaned = cleaned.slice(0, fenceEnd);
+
+  cleaned = cleaned.trim();
+
   try {
-    const { topic } = await req.json();
+    return JSON.parse(cleaned);
+  } catch {
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("unparseable");
+    return JSON.parse(match[0]);
+  }
+}
 
-    if (!topic || topic.trim() === "") {
-      return NextResponse.json({ error: "Topic is required" }, { status: 400 });
-    }
+async function readModelText(result) {
+  if (!result) throw new Error("no response");
 
-    // Sanitize the topic
-    const sanitizedTopic = topic.trim().substring(0, 200);
-    const PROMPT = SCRIPT_PROMPT.replace("{topic}", sanitizedTopic);
-    
-    console.log("Generating script for topic:", sanitizedTopic);
+  try {
+    return result.response ? await result.response.text() : await result.text();
+  } catch (textError) {
+    console.error("Could not read model response:", textError?.message);
+    throw new Error("unreadable response");
+  }
+}
+
+// Body is a topic string; eight kilobytes is already generous
+export const POST = withApi(
+  {
+    auth: "required",
+    permission: "script:generate",
+    body: BODY_LIMITS.tiny,
+    methods: ["POST"],
+  },
+  async (req, { body, session }) => {
+    const sanitizedTopic = prepareTopic(body?.topic);
+
+    console.log("Generating script", {
+      userId: session.userId,
+      length: sanitizedTopic.length,
+    });
 
     let result;
     try {
-      result = await generateScript.sendMessage(PROMPT);
+      result = await generateScript.sendMessage(
+        SCRIPT_PROMPT.replace("{topic}", sanitizedTopic),
+      );
     } catch (apiError) {
-      console.error("Error calling generateScript.sendMessage:", {
-        message: apiError.message,
-        stack: apiError.stack,
-        name: apiError.name,
+      // The upstream message can name models, keys or quotas — log it, don't send it
+      console.error("Script model call failed:", {
+        name: apiError?.name,
+        message: apiError?.message,
       });
-      throw new Error(`Failed to generate script: ${apiError.message}`);
+      throw new ServiceUnavailableError(
+        "The script service is unavailable right now, try again shortly",
+      );
     }
 
-    if (!result) {
-      console.error("Invalid result structure:", result);
-      throw new Error("Invalid response from AI model");
+    const rawText = await readModelText(result);
+    if (!rawText || !rawText.trim()) {
+      throw new ServiceUnavailableError("The model returned no text");
     }
-
-    // Extract text from response
-    let rawText;
-    try {
-      if (result.response) {
-        rawText = await result.response.text();
-      } else {
-        rawText = await result.text();
-      }
-    } catch (textError) {
-      console.error("Error extracting text from response:", textError);
-      throw new Error(`Failed to extract text from response: ${textError.message}`);
-    }
-
-    if (!rawText || rawText.trim() === "") {
-      console.error("Empty or null text received from response");
-      throw new Error("No text content received from AI model response");
-    }
-
-    console.log("Raw response from Gemini:", rawText.substring(0, 200) + "...");
-
-    // Clean the response to extract JSON
-    let cleanedText = rawText.trim();
-
-    // Remove markdown code block markers if present
-    if (cleanedText.startsWith("```json")) {
-      cleanedText = cleanedText.substring(7);
-    } else if (cleanedText.startsWith("```")) {
-      cleanedText = cleanedText.substring(3);
-    }
-
-    if (cleanedText.endsWith("```")) {
-      cleanedText = cleanedText.substring(0, cleanedText.lastIndexOf("```"));
-    }
-
-    cleanedText = cleanedText.trim();
 
     let json;
     try {
-      json = JSON.parse(cleanedText);
-    } catch (parseError) {
-      console.error("JSON parsing failed:", parseError);
-      console.error("Raw response:", rawText);
-      console.error("Cleaned response:", cleanedText);
-
-      // Try to extract JSON from within the text
-      const jsonMatch = cleanedText.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        try {
-          json = JSON.parse(jsonMatch[0]);
-        } catch (innerParseError) {
-          console.error("Inner JSON parsing also failed:", innerParseError);
-          throw new Error("Failed to parse JSON from AI response");
-        }
-      } else {
-        throw new Error("Could not parse JSON from AI response");
-      }
+      json = parseModelJson(rawText);
+    } catch {
+      console.error("Script response was not JSON:", rawText.slice(0, 400));
+      throw new ServiceUnavailableError("The scripts came back unreadable");
     }
 
-    // Validate the response structure
-    if (!json.scripts || !Array.isArray(json.scripts) || json.scripts.length === 0) {
-      console.error("Invalid response structure:", json);
-      throw new Error("Invalid response structure from AI model");
+    if (!json || !Array.isArray(json.scripts)) {
+      console.error("Script response had an unexpected shape");
+      throw new ServiceUnavailableError(
+        "The model returned an unexpected shape",
+      );
     }
 
-    // Ensure each script has content
-    json.scripts = json.scripts.filter(script => script.content && script.content.trim().length > 0);
-    
-    if (json.scripts.length === 0) {
-      throw new Error("No valid scripts generated");
+    const scripts = json.scripts
+      .filter((script) => typeof script?.content === "string")
+      .map((script) => ({ content: script.content.trim().slice(0, 4000) }))
+      .filter((script) => script.content.length > 0)
+      .slice(0, 5);
+
+    if (scripts.length === 0) {
+      throw new ServiceUnavailableError("No scripts came back");
     }
 
-    console.log(`Successfully generated ${json.scripts.length} scripts`);
-    return NextResponse.json(json);
-
-  } catch (error) {
-    console.error("CRITICAL API Error in /api/generate-script:", {
-      message: error.message,
-      stack: error.stack,
-      name: error.name,
-      cause: error.cause,
-    });
-
-    // Provide specific error messages
-    let errorMessage = error.message || "Internal Server Error";
-    let statusCode = 500;
-
-    if (error.message?.includes("quota") || error.message?.includes("429")) {
-      errorMessage = "API quota exceeded. Please try again later.";
-      statusCode = 429;
-    } else if (error.message?.includes("API key") || error.message?.includes("GEMINI_API_KEY")) {
-      errorMessage = "AI service configuration error. Please contact support.";
-      statusCode = 500;
-    } else if (error.message?.includes("blocked")) {
-      errorMessage = "The AI response was blocked. Please try a different topic.";
-      statusCode = 400;
-    } else if (error.message?.includes("parse") || error.message?.includes("JSON")) {
-      errorMessage = "Failed to parse AI response. Please try again.";
-      statusCode = 500;
-    }
-
-    return NextResponse.json(
-      {
-        error: errorMessage,
-        details: process.env.NODE_ENV === "development" ? error.message : undefined,
-      },
-      { status: statusCode }
-    );
-  }
-}
+    return NextResponse.json({ scripts });
+  },
+);

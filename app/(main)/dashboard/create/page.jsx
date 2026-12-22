@@ -1,14 +1,12 @@
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useMemo, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Topic from "../topic";
 import VideoStyle from "../../_components/VideoStyle";
 import Voice from "../videos/Voice";
 import Captions from "../videos/Captions";
-import { WandSparkles } from "lucide-react";
 import { Button } from "../../../../components/ui/button";
 import Preview from "../../_components/Preview";
-import axios from "axios";
 import { useAuthContext } from "@/app/providers";
 import { useSupabaseMutation } from "@/hooks/use-supabase";
 import { supabaseService } from "@/lib/supabase-service";
@@ -16,6 +14,7 @@ import { useToast } from "@/components/ui/toast";
 import { FormProgress } from "@/components/ui/progress-bar";
 import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { LoadingOverlay } from "@/components/ui/loading-overlay";
+import { apiFetch, describeApiError } from "@/lib/api-client";
 import { Loader2 } from "lucide-react";
 
 function CreateNewVideo() {
@@ -41,65 +40,59 @@ function CreateNewVideo() {
   }, [router]);
 
   // Keyboard shortcuts
-  useKeyboardShortcuts({
-    onGenerateVideo: () => {
-      if (isFormComplete() && !createVideoLoading) {
-        GenerateVideo();
-      }
-    },
-  });
+  const formComplete = useMemo(
+    () =>
+      !!(
+        formData?.title?.trim() &&
+        formData?.topic?.trim() &&
+        formData?.script?.trim() &&
+        formData?.videoStyle?.trim() &&
+        formData?.voice?.trim() &&
+        formData?.caption?.style?.trim()
+      ),
+    [formData],
+  );
 
-  const onHandleInputChange = (fieldName, fieldValue) => {
-    setFormData((prev) => {
-      const newFormData = {
-        ...prev,
-        [fieldName]: fieldValue,
-      };
-      return newFormData;
-    });
-  };
+  // Functional update, so this never has to be rebuilt when the form changes -
+  // which is what lets the pickers below stay memoized while a field is typing.
+  const onHandleInputChange = useCallback((fieldName, fieldValue) => {
+    setFormData((prev) => ({ ...prev, [fieldName]: fieldValue }));
+  }, []);
 
   // Handle video download
-  const handleDownload = async (videoData) => {
-    if (!videoData || !videoData._id) {
-      return;
-    }
-
-    setIsDownloading(true);
-    try {
-      // First, fetch the actual video data from the database
-      const fetchResponse = await axios.post("/api/get-video-data", {
-        videoId: videoData._id,
-      });
-
-      if (!fetchResponse.data.videoData)
-        throw new Error("Failed to fetch video data from database");
-
-      const actualVideoData = fetchResponse.data.videoData;
-
-      // Check if video generation is complete
-      if (actualVideoData.status !== "ready") {
+  const handleDownload = useCallback(
+    async (videoData) => {
+      if (!videoData || !videoData._id) {
         return;
       }
 
-      // Now export the video with the actual data
-      const response = await axios.post(
-        "/api/export-video",
-        {
-          videoData: actualVideoData,
-        },
-        {
-          responseType: "blob", // Important for file download
-        }
-      );
+      setIsDownloading(true);
+      try {
+        // Confirm the row is finished from the server's copy of it
+        const fetched = await apiFetch("/api/get-video-data", {
+          method: "POST",
+          body: { videoId: videoData._id },
+        });
 
-      // Check if the response is actually a video file
-      if (
-        response.headers["content-type"] &&
-        response.headers["content-type"].includes("video/mp4")
-      ) {
-        // Create a download link
-        const blob = new Blob([response.data], { type: "video/mp4" });
+        const actualVideoData = fetched?.videoData;
+        if (!actualVideoData) {
+          addToast("That video is no longer available", "error");
+          return;
+        }
+        if (actualVideoData.status !== "ready") {
+          addToast("Still rendering, try again in a moment", "error");
+          return;
+        }
+
+        // Only the id is sent: the server renders from the row it owns, so a
+        // tampered payload cannot put someone else's media in this file
+        const response = await apiFetch("/api/export-video", {
+          method: "POST",
+          body: { videoData: { id: actualVideoData.id ?? videoData._id } },
+          raw: true,
+        });
+
+        const blob = await response.blob();
         const url = window.URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
@@ -109,42 +102,18 @@ function CreateNewVideo() {
         document.body.removeChild(link);
         window.URL.revokeObjectURL(url);
 
-        console.log("Video downloaded successfully");
-      } else {
-        // Handle error response
-        const reader = new FileReader();
-        reader.onload = () => {};
-        reader.readAsText(response.data);
+        addToast("MP4 downloaded", "success", 3000);
+      } catch (error) {
+        console.error("Download failed:", error?.code || error?.message);
+        addToast(describeApiError(error, "The render did not finish"), "error");
+      } finally {
+        setIsDownloading(false);
       }
-    } catch (error) {
-      if (error.response?.data) {
-        // Try to read error details from blob response
-        const reader = new FileReader();
-        reader.onload = () => {};
-        reader.readAsText(error.response.data);
-      }
-    } finally {
-      setIsDownloading(false);
-    }
-  };
+    },
+    [addToast],
+  );
 
-  // Check if all required fields are filled
-  const isFormComplete = () => {
-    const isComplete = !!(
-      formData?.title?.trim() &&
-      formData?.topic?.trim() &&
-      formData?.script?.trim() &&
-      formData?.videoStyle?.trim() &&
-      formData?.voice?.trim() &&
-      formData?.caption?.style?.trim()
-    );
-
-    return isComplete;
-  };
-
-  useEffect(() => {}, [formData]);
-
-  const GenerateVideo = async () => {
+  const GenerateVideo = useCallback(async () => {
     // Check if user exists and has required properties
     if (!user) {
       return;
@@ -161,32 +130,32 @@ function CreateNewVideo() {
     }
 
     if (!formData?.title?.trim()) {
-      addToast("Please enter a video title", "error");
+      addToast("Add a title", "error");
       return;
     }
 
     if (!formData?.topic?.trim()) {
-      addToast("Please enter a topic", "error");
+      addToast("Add a topic", "error");
       return;
     }
 
     if (!formData?.script?.trim()) {
-      addToast("Please enter a script", "error");
+      addToast("Pick one of the drafts", "error");
       return;
     }
 
     if (!formData?.videoStyle?.trim()) {
-      addToast("Please select a video style", "error");
+      addToast("Pick a visual style", "error");
       return;
     }
 
     if (!formData?.voice?.trim()) {
-      addToast("Please select a voice", "error");
+      addToast("Pick a voice", "error");
       return;
     }
 
     if (!formData?.caption?.style?.trim()) {
-      addToast("Please select a caption style", "error");
+      addToast("Pick a caption style", "error");
       return;
     }
 
@@ -243,11 +212,14 @@ function CreateNewVideo() {
         ).trim(),
       });
 
-      const result = await axios.post("/api/generate-video-data", {
-        ...formData,
-        videoRecordId: videoRecordId, // Pass the Supabase record ID
-        userId: userId, // Also pass user ID for reference
-        userEmail: user?.email || user?.name || user?.displayName || "unknown",
+      await apiFetch("/api/generate-video-data", {
+        method: "POST",
+        // userId/userEmail are gone: the server takes the identity from the
+        // verified token, which is the only thing it trusts
+        body: {
+          ...formData,
+          videoRecordId,
+        },
       });
 
       // Store the generated video data for download
@@ -265,133 +237,147 @@ function CreateNewVideo() {
       });
 
       // Show success toast with instant navigation hint
-      addToast("Video generation started! Redirecting...", "success", 1500);
+      addToast("Rendering started", "success", 1500);
 
       // Redirect to videos page immediately after successful generation
       // Use replace for instant navigation (no back button)
       router.replace("/dashboard/videos", { scroll: false });
     } catch (error) {
       // Show error toast
-      addToast(
-        `Video generation failed: ${
-          error.response?.data?.error || error.message
-        }`,
-        "error"
-      );
+      addToast(describeApiError(error, "The render could not start"), "error");
     }
-  };
+  }, [user, formData, addToast, CreateVideoData, router]);
+
+  const requestGenerate = useCallback(() => {
+    if (formComplete && !createVideoLoading) {
+      GenerateVideo();
+    }
+  }, [formComplete, createVideoLoading, GenerateVideo]);
+
+  useKeyboardShortcuts({ onGenerateVideo: requestGenerate });
 
   return (
-    <div className="min-h-screen bg-black">
-      <div className="w-full px-2 sm:px-4 lg:px-6 py-6">
-        {/* Simple Page Header */}
-        <div className="mb-8">
-          <h1 className="text-2xl font-bold text-purple-400">
-            Create New Video
-          </h1>
-          <p className="text-purple-200 text-sm mt-1">
-            Transform your ideas into captivating short videos
-          </p>
+    <div>
+      {/* Simple Page Header */}
+      <div className="motion-enter mb-8">
+        <h1 className="text-[28px] leading-9 font-medium tracking-[-0.015em] text-foreground">
+          New video
+        </h1>
+        <p className="mt-1 text-sm leading-5 text-text-secondary">
+          A topic, a look and a voice, then the render
+        </p>
+      </div>
+
+      {/* Main Content Grid */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
+        {/* Left Column - Main Form */}
+        <div className="min-w-0 space-y-4">
+          {/* Project Title Card */}
+          <section
+            className="motion-enter rounded-lg border border-border bg-card p-5"
+            style={{ animationDelay: "40ms" }}
+          >
+            <StepHeading
+              index="01"
+              title="Project details"
+              hint="Topic and draft"
+            />
+            <Topic
+              onHandleInputChange={onHandleInputChange}
+              currentTopic={formData?.topic}
+            />
+          </section>
+
+          {/* Video Style Card */}
+          <section
+            className="motion-enter rounded-lg border border-border bg-card p-5"
+            style={{ animationDelay: "100ms" }}
+          >
+            <StepHeading
+              index="02"
+              title="Visual style"
+              hint="Sets every scene"
+            />
+            <VideoStyle
+              value={formData.videoStyle}
+              onHandleInputChange={onHandleInputChange}
+              videoData={generatedVideoData}
+              onDownload={handleDownload}
+            />
+          </section>
+
+          {/* Voice & Captions Card */}
+          <section
+            className="motion-enter rounded-lg border border-border bg-card p-5"
+            style={{ animationDelay: "160ms" }}
+          >
+            <StepHeading
+              index="03"
+              title="Audio and text"
+              hint="Voice and captions"
+            />
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+              <Voice
+                value={formData.voice}
+                onHandleInputChange={onHandleInputChange}
+              />
+              <Captions
+                value={formData.caption?.style}
+                onHandleInputChange={onHandleInputChange}
+              />
+            </div>
+          </section>
+
+          {/* Generate Video Button */}
+          <div className="flex flex-wrap items-center gap-4">
+            <Button
+              className="w-full sm:w-auto"
+              size="lg"
+              onClick={GenerateVideo}
+              disabled={!formComplete || createVideoLoading}
+            >
+              {createVideoLoading ? (
+                <Loader2 className="size-4 animate-spin" strokeWidth={1.5} />
+              ) : null}
+              {createVideoLoading ? "Starting render" : "Generate video"}
+            </Button>
+            <span className="flex items-center gap-1.5 text-xs text-text-muted">
+              <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-surface-raised px-1.5 font-mono text-[11px] text-text-secondary">
+                Ctrl
+              </kbd>
+              <span aria-hidden>&rarr;</span>
+              <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-surface-raised px-1.5 font-mono text-[11px] text-text-secondary">
+                Enter
+              </kbd>
+              from anywhere
+            </span>
+          </div>
         </div>
 
-        {/* Main Content Grid */}
-        <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
-          {/* Left Column - Main Form */}
-          <div className="xl:col-span-3 space-y-6">
-            {/* Project Title Card */}
-            <div className="bg-black rounded-xl border border-gray-800 p-6 hover:border-purple-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-purple-500/20">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-8 h-8 bg-purple-600 rounded-lg flex items-center justify-center">
-                  <span className="text-white font-semibold text-sm">1</span>
-                </div>
-                <div>
-                  <h2 className="text-xl font-bold text-white">
-                    Project Details
-                  </h2>
-                  <p className="text-gray-400 text-sm">Start with the basics</p>
-                </div>
-              </div>
-              <Topic
-                onHandleInputChange={onHandleInputChange}
-                currentTopic={formData?.topic}
-              />
-            </div>
-
-            {/* Video Style Card */}
-            <div className="bg-black rounded-xl border border-gray-800 p-6 hover:border-purple-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-purple-500/20">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-8 h-8 bg-purple-600 rounded-lg flex items-center justify-center">
-                  <span className="text-white font-semibold text-sm">2</span>
-                </div>
-                <div>
-                  <h2 className="text-xl font-bold text-white">Visual Style</h2>
-                  <p className="text-gray-400 text-sm">Choose your aesthetic</p>
-                </div>
-              </div>
-              <VideoStyle
-                onHandleInputChange={onHandleInputChange}
-                videoData={generatedVideoData}
-                onDownload={handleDownload}
-              />
-            </div>
-
-            {/* Voice & Captions Card */}
-            <div className="bg-black rounded-xl border border-gray-800 p-6 hover:border-purple-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-purple-500/20">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-8 h-8 bg-purple-600 rounded-lg flex items-center justify-center">
-                  <span className="text-white font-semibold text-sm">3</span>
-                </div>
-                <div>
-                  <h2 className="text-xl font-bold text-white">Audio & Text</h2>
-                  <p className="text-gray-400 text-sm">
-                    Bring your story to life
-                  </p>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <Voice onHandleInputChange={onHandleInputChange} />
-                <Captions onHandleInputChange={onHandleInputChange} />
-              </div>
-            </div>
-
-            {/* Generate Video Button */}
-            <div className="pt-2">
-              <Button
-                className="w-full h-12 text-base font-semibold bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1"
-                onClick={GenerateVideo}
-                disabled={!isFormComplete() || createVideoLoading}
-              >
-                {createVideoLoading ? (
-                  <Loader2 className="animate-spin mr-2 h-4 w-4" />
-                ) : (
-                  <WandSparkles className="mr-2 h-4 w-4" />
-                )}
-                Generate Video
-              </Button>
-            </div>
-          </div>
-
-          {/* Right Column - Progress & Preview */}
-          <div className="xl:col-span-1 space-y-4">
-            {/* Progress Card */}
-            <div className="bg-black rounded-xl border border-gray-800 p-4 sticky top-8 hover:border-purple-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-purple-500/20">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-6 h-6 bg-gradient-to-r from-orange-500 to-red-600 rounded-lg flex items-center justify-center">
-                  <span className="text-white font-semibold text-xs">📊</span>
-                </div>
-                <h3 className="text-base font-semibold text-white">Progress</h3>
-              </div>
+        {/* Right Column - Progress & Preview */}
+        <div className="min-w-0 space-y-4 xl:col-span-1">
+          {/* Progress Card */}
+          <section
+            className="motion-enter rounded-lg border border-border bg-card p-5 xl:sticky xl:top-6"
+            style={{ animationDelay: "120ms" }}
+          >
+            <h3 className="text-[15px] font-medium leading-5 text-foreground">
+              Setup
+            </h3>
+            <div className="mt-4">
               <FormProgress formData={formData} />
             </div>
+          </section>
 
-            {/* Preview Card */}
-            <div className="bg-black rounded-xl border border-gray-800 p-4 hover:border-purple-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-purple-500/20">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-6 h-6 bg-gradient-to-r from-indigo-500 to-purple-600 rounded-lg flex items-center justify-center">
-                  <span className="text-white font-semibold text-xs">🎬</span>
-                </div>
-                <h3 className="text-base font-semibold text-white">Preview</h3>
-              </div>
+          {/* Preview Card */}
+          <section
+            className="motion-enter rounded-lg border border-border bg-card p-5"
+            style={{ animationDelay: "180ms" }}
+          >
+            <h3 className="text-[15px] font-medium leading-5 text-foreground">
+              Preview
+            </h3>
+            <div className="mt-4">
               <Preview
                 videoUrl={formData?.previewUrl}
                 placeholderImageUrl={
@@ -402,18 +388,31 @@ function CreateNewVideo() {
                 selectedVideoStyle={formData?.videoStyle}
                 selectedCaption={formData?.caption?.style}
               />
-              <p className="text-gray-400 text-sm text-center mt-3">
-                Your rendered preview will appear here once ready
-              </p>
             </div>
-          </div>
+            <p className="mt-4 text-xs leading-5 text-text-muted">
+              The frame updates with your style and caption choice. The full
+              render appears here once it is ready.
+            </p>
+          </section>
         </div>
       </div>
 
       <LoadingOverlay
         isVisible={createVideoLoading}
-        message="Generating your video..."
+        message="Rendering your short"
       />
+    </div>
+  );
+}
+
+function StepHeading({ index, title, hint }) {
+  return (
+    <div className="mb-5 flex items-baseline gap-3 border-b border-border pb-4">
+      <span className="font-mono text-xs tabular text-text-muted">{index}</span>
+      <h2 className="text-[15px] font-medium leading-5 text-foreground">
+        {title}
+      </h2>
+      <span className="ml-auto text-xs text-text-muted">{hint}</span>
     </div>
   );
 }

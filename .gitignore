@@ -32,6 +32,19 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+
+# local render output
+public/exports/*
+!public/exports/.keep
+
+# local project snapshot (large, may contain secrets)
+project-complete.zip
+
+# local agent skills and notes (stays on this machine)
+/.agents/
+/docs/
+skills-lock.json
 
 # vercel
 .vercel

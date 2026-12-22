@@ -1,62 +1,76 @@
-"use client"
+"use client";
 
-import * as React from "react"
-import * as TabsPrimitive from "@radix-ui/react-tabs"
+import * as React from "react";
+import * as TabsPrimitive from "@radix-ui/react-tabs";
 
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/utils";
+import { useSlidingIndicator } from "@/hooks/use-sliding-indicator";
 
-function Tabs({
-  className,
-  ...props
-}) {
+function Tabs({ className, ...props }) {
   return (
     <TabsPrimitive.Root
       data-slot="tabs"
-      className={cn("flex flex-col gap-2", className)}
-      {...props} />
+      className={cn("flex flex-col gap-4", className)}
+      {...props}
+    />
   );
 }
 
-function TabsList({
-  className,
-  ...props
-}) {
+/**
+ * The selected tab is a surface that travels, not a highlight that blinks: it
+ * leaves the old label and arrives at the new one along the line between them.
+ */
+function TabsList({ className, children, ...props }) {
+  const listRef = React.useRef(null);
+  const indicatorRef = React.useRef(null);
+
+  useSlidingIndicator({
+    containerRef: listRef,
+    markerRef: indicatorRef,
+    activeSelector: '[data-slot="tabs-trigger"][data-state="active"]',
+  });
+
   return (
     <TabsPrimitive.List
+      ref={listRef}
       data-slot="tabs-list"
       className={cn(
-        "bg-muted text-muted-foreground inline-flex h-9 w-fit items-center justify-center rounded-lg p-[3px]",
-        className
+        "relative inline-flex h-10 w-fit items-center gap-1 rounded-md border border-border bg-surface-raised p-1",
+        className,
       )}
-      {...props} />
+      {...props}
+    >
+      <span
+        ref={indicatorRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-1 left-0 w-0 rounded-sm border border-border bg-card opacity-0 shadow-card transition-[transform,width,opacity] duration-[280ms] ease-fluid"
+      />
+      {children}
+    </TabsPrimitive.List>
   );
 }
 
-function TabsTrigger({
-  className,
-  ...props
-}) {
+function TabsTrigger({ className, ...props }) {
   return (
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "data-[state=active]:bg-background dark:data-[state=active]:text-foreground focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:outline-ring dark:data-[state=active]:border-input dark:data-[state=active]:bg-input/30 text-foreground dark:text-muted-foreground inline-flex h-[calc(100%-1px)] flex-1 items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap transition-[color,box-shadow] focus-visible:ring-[3px] focus-visible:outline-1 disabled:pointer-events-none disabled:opacity-50 data-[state=active]:shadow-sm [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
-        className
+        "relative inline-flex h-full flex-1 items-center justify-center gap-2 px-3 text-sm text-text-secondary outline-none press focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-60 data-[state=active]:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        className,
       )}
-      {...props} />
+      {...props}
+    />
   );
 }
 
-function TabsContent({
-  className,
-  ...props
-}) {
+function TabsContent({ className, ...props }) {
   return (
     <TabsPrimitive.Content
       data-slot="tabs-content"
-      className={cn("flex-1 outline-none", className)}
-      {...props} />
+      className={cn("flex-1 outline-none fade-in", className)}
+      {...props}
+    />
   );
 }
 
-export { Tabs, TabsList, TabsTrigger, TabsContent }
+export { Tabs, TabsList, TabsTrigger, TabsContent };

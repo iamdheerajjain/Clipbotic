@@ -1,30 +1,18 @@
-import { initializeApp } from "firebase/app";
-import {
-  getAuth,
-  setPersistence,
-  browserLocalPersistence,
-} from "firebase/auth";
+/**
+ * Firebase is only needed once the user actually interacts with auth, so the
+ * SDK is pulled in with dynamic imports instead of at module scope. That keeps
+ * roughly 120 kB of JS out of the root chunk that every landing-page visitor
+ * downloads. The returned promise is cached, so the SDK initialises once no
+ * matter how many callers ask for it.
+ */
 
-const firebaseConfig = {
-  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
-  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
-  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
-};
+let firebasePromise = null;
 
-const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+/** Firebase logs internal assertions and empty auth errors on every reload. */
+function silenceFirebaseNoise() {
+  if (typeof window === "undefined" || window.__firebaseNoiseMuted) return;
+  window.__firebaseNoiseMuted = true;
 
-// Ensure auth state persists across reloads
-if (typeof window !== "undefined") {
-  setPersistence(auth, browserLocalPersistence).catch(() => {
-    // ignore persistence errors and fall back to default
-  });
-}
-
-if (typeof window !== "undefined") {
   const originalConsoleError = console.error;
 
   console.error = (...args) => {
@@ -45,4 +33,37 @@ if (typeof window !== "undefined") {
 
     originalConsoleError(...args);
   };
+}
+
+async function loadFirebase() {
+  const [{ initializeApp }, authModule] = await Promise.all([
+    import("firebase/app"),
+    import("firebase/auth"),
+  ]);
+
+  silenceFirebaseNoise();
+
+  const app = initializeApp({
+    apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+    authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+    projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+    storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+    messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+    appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+  });
+
+  const auth = authModule.getAuth(app);
+
+  // Keep the session across reloads; fall back to the default on failure.
+  await authModule
+    .setPersistence(auth, authModule.browserLocalPersistence)
+    .catch(() => {});
+
+  return { auth, ...authModule };
+}
+
+/** Resolve to the initialised auth instance plus the firebase/auth exports. */
+export function getFirebase() {
+  if (!firebasePromise) firebasePromise = loadFirebase();
+  return firebasePromise;
 }

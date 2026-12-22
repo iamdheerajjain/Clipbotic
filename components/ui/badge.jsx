@@ -2,21 +2,34 @@
 import React from "react";
 import { cn } from "@/lib/utils";
 
-function Badge({ children, variant = "default", className }) {
-  const variants = {
-    default: "bg-secondary text-secondary-foreground border border-border",
-    success: "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30",
-    warning: "bg-amber-500/15 text-amber-400 border border-amber-500/30",
-    danger: "bg-rose-500/15 text-rose-400 border border-rose-500/30",
-  };
+const dotColor = {
+  default: "bg-text-muted",
+  outline: "bg-text-muted",
+  success: "bg-positive",
+  warning: "bg-warning",
+  danger: "bg-destructive",
+};
+
+/**
+ * Status is quiet text with a single dot, never a coloured pill.
+ */
+function Badge({ children, variant = "default", className, dot = true }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium",
-        variants[variant] || variants.default,
-        className
+        "inline-flex h-5 shrink-0 items-center gap-1.5 text-xs text-text-secondary",
+        className,
       )}
     >
+      {dot ? (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "size-1.5 rounded-full transition-colors duration-200 ease-fluid",
+            dotColor[variant],
+          )}
+        />
+      ) : null}
       {children}
     </span>
   );

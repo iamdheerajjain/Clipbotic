@@ -11,16 +11,22 @@ import LoadingSpinner from "@/components/ui/LoadingSpinner";
 export default function Home() {
   return (
     <div className="min-h-screen bg-background">
-      <div className="px-4 md:px-8 lg:px-12">
-        <Header />
-        <Suspense fallback={<LoadingSpinner />}>
+      <Header />
+      <Suspense
+        fallback={
+          <div className="fade-in flex h-[60vh] items-center justify-center">
+            <LoadingSpinner />
+          </div>
+        }
+      >
+        <main>
           <Hero />
           <Features />
           <HowItWorks />
           <CTA />
-          <Footer />
-        </Suspense>
-      </div>
+        </main>
+        <Footer />
+      </Suspense>
     </div>
   );
 }

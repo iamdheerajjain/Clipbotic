@@ -1,213 +1,136 @@
-import { ArrowLeft, DownloadIcon } from "lucide-react";
-import React, { useState, useCallback, useMemo } from "react";
+import { Download, Loader2 } from "lucide-react";
+import React, { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { useRouter } from "next/navigation";
+import { useToast } from "@/components/ui/toast";
+import { apiFetch, describeApiError } from "@/lib/api-client";
+import {
+  estimateVideoDuration,
+  formatDuration,
+  isVideoReady,
+  parseVideoArray,
+  videoStyle,
+} from "@/lib/video-meta";
 
 function VideoInfo({ videoData }) {
-  const router = useRouter();
   const [isDownloading, setIsDownloading] = useState(false);
+  const { addToast } = useToast();
 
-  const handleBack = useCallback(() => {
-    router.push("/dashboard/videos");
-  }, [router]);
+  const isReady = isVideoReady(videoData);
 
-  // Memoized video readiness check
-  const videoReadiness = useMemo(() => {
-    if (!videoData) return { isReady: false, missingComponents: [] };
-
-    const images = Array.isArray(videoData.images)
-      ? videoData.images
-      : typeof videoData.images === "string"
-      ? JSON.parse(videoData.images)
-      : [];
-
-    const hasAudio = videoData.audio_url;
-    const hasCaptions = videoData.caption_json;
-    const hasImages = images.length > 0;
-
-    const missingComponents = [];
-    if (!hasImages) missingComponents.push("images");
-    if (!hasAudio && !hasCaptions) missingComponents.push("audio/captions");
-
-    return {
-      isReady: hasImages && (hasAudio || hasCaptions),
-      hasImages,
-      hasAudio,
-      hasCaptions,
-      missingComponents,
-    };
-  }, [videoData]);
-
-  const handleDownloadVideo = useCallback(async () => {
-    if (!videoData) {
-      return;
-    }
-
-    if (!videoReadiness.isReady) {
-      return;
-    }
+  const handleDownloadVideo = async () => {
+    if (!videoData || !isReady) return;
 
     setIsDownloading(true);
 
     try {
-      // Prepare video data with correct field names for the API
-      const videoDataForAPI = {
-        ...videoData,
-        audioURL: videoData.audio_url, // Map to expected API field
-        captionJson: videoData.caption_json, // Map to expected API field
-        videoStyle: videoData.video_style, // Map to expected API field
-        script: videoData.script,
-        images: videoData.images,
-        title: videoData.title,
-        topic: videoData.topic,
-        voice: videoData.voice,
-      };
-
-      // Call the export API to render the video
-      const response = await fetch("/api/export-video", {
+      // The server renders from its own row, so only the id is sent
+      const response = await apiFetch("/api/export-video", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ videoData: videoDataForAPI }),
+        body: { videoData: { id: videoData.id ?? videoData._id } },
+        raw: true,
       });
 
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Failed to render video");
-      }
-
-      // Get the video blob
       const blob = await response.blob();
-
-      // Create download link
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${videoData.title || "video"}_${Date.now()}.mp4`;
+      link.download = `${videoData.title || "video"}.mp4`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-
-      // Clean up
       window.URL.revokeObjectURL(url);
+
+      addToast("MP4 downloaded", "success", 3000);
     } catch (error) {
+      addToast(
+        describeApiError(error, "The render did not finish"),
+        "error",
+        5000,
+      );
     } finally {
       setIsDownloading(false);
     }
-  }, [videoData, videoReadiness.isReady, videoReadiness.missingComponents]);
-
-  // Memoized status messages
-  const statusMessages = useMemo(() => {
-    if (!videoData) return [];
-
-    const messages = [];
-
-    if (!videoReadiness.hasImages) {
-      messages.push("Images are still being generated...");
-    }
-
-    if (!videoReadiness.hasAudio && !videoReadiness.hasCaptions) {
-      messages.push("Audio and captions are still being generated...");
-    }
-
-    if (videoReadiness.isReady) {
-      if (videoReadiness.hasAudio && videoReadiness.hasImages) {
-        messages.push("Click to download as MP4 video file");
-      } else if (videoReadiness.hasCaptions && videoReadiness.hasImages) {
-        messages.push("Click to download as MP4 video file (with captions)");
-      }
-    }
-
-    return messages;
-  }, [videoData, videoReadiness]);
+  };
 
   if (!videoData) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white mx-auto mb-2"></div>
-          <p className="text-gray-400">Loading video info...</p>
-        </div>
+      <div className="fade-in flex h-64 items-center gap-3 text-sm text-text-secondary">
+        <Loader2 className="size-4 animate-spin" strokeWidth={1.5} />
+        Loading video info
       </div>
     );
   }
 
-  return (
-    <div className="space-y-6">
-      {/* Back Button (no glow/purple effects) */}
-      <div className="no-hover-glow inline-block">
-        <button
-          onClick={handleBack}
-          className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors duration-200 focus:outline-none bounce-on-hover"
-        >
-          <ArrowLeft className="w-4 h-4 bounce-target" />
-          <span className="text-sm bounce-target">Back to Videos</span>
-        </button>
-      </div>
+  const facts = [
+    { label: "Title", value: videoData?.title || "Untitled" },
+    { label: "Topic", value: videoData?.topic || "Not set" },
+    { label: "Style", value: videoStyle(videoData) },
+    { label: "Voice", value: videoData?.voice || "Not set", mono: true },
+    { label: "Captions", value: videoData?.caption?.style || "Not set" },
+    {
+      label: "Length",
+      value: formatDuration(estimateVideoDuration(videoData)),
+      mono: true,
+    },
+  ];
 
+  const statusMessage = !parseVideoArray(videoData?.images).length
+    ? "Images are still rendering"
+    : !videoData.audio_url && !videoData.caption_json
+      ? "Audio is still rendering"
+      : "Exports as a 720 × 1280 MP4";
+
+  return (
+    <div className="motion-enter space-y-6">
       {/* Video Information */}
-      <div className="space-y-4">
+      <dl className="divide-y divide-border rounded-lg border border-border">
+        {facts.map((fact) => (
+          <div key={fact.label} className="flex items-baseline gap-4 px-4 py-3">
+            <dt className="w-20 shrink-0 text-xs text-text-muted">
+              {fact.label}
+            </dt>
+            <dd
+              className={
+                fact.mono
+                  ? "min-w-0 flex-1 truncate font-mono text-xs tabular text-foreground"
+                  : "min-w-0 flex-1 truncate text-sm text-foreground"
+              }
+            >
+              {fact.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+
+      {videoData?.script ? (
         <div>
-          <h2 className="text-lg font-semibold text-white mb-2">
-            Project Name
-          </h2>
-          <p className="text-gray-400 text-sm">
-            {videoData?.title || "Untitled"}
+          <h2 className="text-xs text-text-muted">Script</h2>
+          <p className="mt-2 text-sm leading-6 text-text-secondary">
+            {videoData.script}
           </p>
         </div>
-        <div>
-          <h2 className="text-lg font-semibold text-white mb-2">Script</h2>
-          <p className="text-gray-400 text-sm">
-            {videoData?.script || "No script available"}
-          </p>
-        </div>
-        <div>
-          <h2 className="text-lg font-semibold text-white mb-2">Video Style</h2>
-          <p className="text-gray-400 text-sm">
-            {videoData?.video_style || "No style specified"}
-          </p>
-        </div>
-        <div>
-          <h2 className="text-lg font-semibold text-white mb-2">Topic</h2>
-          <p className="text-gray-400 text-sm">
-            {videoData?.topic || "No topic specified"}
-          </p>
-        </div>
-        <div>
-          <h2 className="text-lg font-semibold text-white mb-2">Voice</h2>
-          <p className="text-gray-400 text-sm">
-            {videoData?.voice || "No voice specified"}
-          </p>
-        </div>
-      </div>
+      ) : null}
 
       {/* Action Button */}
-      <div className="pt-4 space-y-3">
+      <div className="space-y-3">
         <Button
-          className="w-full bg-white text-black hover:bg-gray-200 border-0 disabled:bg-gray-600 disabled:text-gray-400"
+          className="w-full"
           onClick={handleDownloadVideo}
-          disabled={isDownloading || !videoReadiness.isReady}
+          disabled={isDownloading || !isReady}
         >
           {isDownloading ? (
-            <>
-              <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-black mr-2"></div>
-              Rendering Video...
-            </>
+            <Loader2 className="size-4 animate-spin" strokeWidth={1.5} />
           ) : (
-            <>
-              <DownloadIcon className="w-4 h-4 mr-2" />
-              Download MP4
-            </>
+            <Download className="size-4" strokeWidth={1.5} />
           )}
+          {isDownloading ? "Rendering MP4" : "Download MP4"}
         </Button>
 
-        {/* Status Messages */}
-        {statusMessages.map((message, index) => (
-          <p key={index} className="text-xs text-gray-500 text-center">
-            {message}
+        {statusMessage ? (
+          <p className="fade-in font-mono text-xs tabular text-text-muted">
+            {statusMessage}
           </p>
-        ))}
+        ) : null}
       </div>
     </div>
   );
